@@ -25,8 +25,8 @@ export function sourcePolicy(released, now) {
   const recent = isRecent(released, now);
   return value => {
     const found = Array.isArray(value) ? value.length > 0 : Boolean(value);
-    if (recent) return { fresh: found ? 12 * HOUR : 4 * HOUR, keep: 30 * DAY };
-    return { fresh: found ? 7 * DAY : 2 * DAY, keep: 60 * DAY };
+    if (recent) return { fresh: found ? 2 * DAY : 12 * HOUR, keep: 30 * DAY };
+    return { fresh: found ? 14 * DAY : 3 * DAY, keep: 60 * DAY };
   };
 }
 

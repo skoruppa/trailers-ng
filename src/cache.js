@@ -38,21 +38,28 @@ export function createD1Store(db) {
   let ready;
   const init = () => {
     ready ??= db
-      .prepare('CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL)')
-      .run();
+      .prepare(
+        'CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL) WITHOUT ROWID'
+      )
+      .run()
+      .catch(error => {
+        ready = undefined;
+        throw error;
+      });
     return ready;
   };
   return {
     async get(key) {
       await init();
-      const row = await db.prepare('SELECT value, expires_at FROM cache WHERE key = ?').bind(key).first();
+      const row = await db.prepare('SELECT value, expires_at FROM entries WHERE key = ?').bind(key).first();
       if (!row || row.expires_at <= Date.now()) return undefined;
       return JSON.parse(row.value);
     },
-    async set(key, value, ttlSeconds) {
+    async set(key, value, ttlSeconds, { unchanged = false } = {}) {
+      if (unchanged) return;
       await init();
       await db
-        .prepare('INSERT OR REPLACE INTO cache (key, value, expires_at) VALUES (?, ?, ?)')
+        .prepare('INSERT OR REPLACE INTO entries (key, value, expires_at) VALUES (?, ?, ?)')
         .bind(key, JSON.stringify(value), Date.now() + ttlSeconds * 1000)
         .run();
     }
@@ -72,8 +79,10 @@ export function createLayeredStore(stores) {
       }
       return undefined;
     },
-    async set(key, value, ttlSeconds) {
-      await Promise.all(stores.map(store => Promise.resolve(store.set(key, value, ttlSeconds)).catch(() => {})));
+    async set(key, value, ttlSeconds, options) {
+      await Promise.all(
+        stores.map(store => Promise.resolve().then(() => store.set(key, value, ttlSeconds, options)).catch(() => {}))
+      );
     }
   };
 }
@@ -88,14 +97,15 @@ function lifetime(policy, value) {
 export function createCachedLookup(store, { now = () => Date.now() } = {}) {
   const pending = new Map();
 
-  function refresh(key, policy, load) {
+  function refresh(key, policy, load, previous) {
     if (pending.has(key)) return pending.get(key);
     const work = (async () => {
       const value = await load();
       const { fresh, keep } = lifetime(policy, value);
       if (keep > 0) {
+        const unchanged = previous !== undefined && JSON.stringify(previous) === JSON.stringify(value);
         try {
-          await store.set(key, { v: value, r: now() + fresh * 1000 }, keep);
+          await store.set(key, { v: value, r: now() + fresh * 1000 }, keep, { unchanged });
         } catch {
           return value;
         }
@@ -116,7 +126,7 @@ export function createCachedLookup(store, { now = () => Date.now() } = {}) {
     }
     if (entry && typeof entry === 'object' && 'v' in entry) {
       if (entry.r > now()) return entry.v;
-      const background = refresh(key, policy, load).catch(() => entry.v);
+      const background = refresh(key, policy, load, entry.v).catch(() => entry.v);
       if (waitUntil) {
         waitUntil(background);
         return entry.v;

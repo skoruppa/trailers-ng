@@ -397,3 +397,53 @@ test('mubi trailers are kept only in the requested language', async () => {
   assert.equal(mubiFilmToTrailer(film('en_us'), 'pl'), null);
   assert.equal(mubiFilmToTrailer({}, 'fr'), null);
 });
+
+test('a refresh that returns the same value is marked unchanged', async () => {
+  let now = 0;
+  const writes = [];
+  const inner = createMemoryStore();
+  const store = {
+    get: key => inner.get(key),
+    set: (key, value, ttl, options) => {
+      writes.push(options?.unchanged ?? false);
+      return inner.set(key, value, ttl);
+    }
+  };
+  const cached = createCachedLookup(store, { now: () => now });
+  const policy = { fresh: 10, keep: 1000 };
+  let value = 'a';
+  await cached('k', policy, async () => value);
+  now = 20_000;
+  await cached('k', policy, async () => value);
+  now = 40_000;
+  value = 'b';
+  await cached('k', policy, async () => value);
+  assert.deepEqual(writes, [false, true, false]);
+});
+
+test('the d1 store skips unchanged writes and retries setup after a failure', async () => {
+  const { createD1Store } = await import('../src/cache.js');
+  let failSetup = true;
+  const statements = [];
+  const db = {
+    prepare: sql => ({
+      bind: (...args) => ({
+        run: async () => statements.push([sql, args]),
+        first: async () => null
+      }),
+      run: async () => {
+        if (sql.startsWith('CREATE') && failSetup) throw new Error('limit');
+        statements.push([sql]);
+      }
+    })
+  };
+  const store = createD1Store(db);
+  await assert.rejects(store.get('k'), /limit/);
+  failSetup = false;
+  assert.equal(await store.get('k'), undefined);
+  await store.set('k', { v: 1 }, 60, { unchanged: true });
+  assert.equal(statements.some(([sql]) => sql.startsWith('INSERT')), false);
+  await store.set('k', { v: 1 }, 60);
+  assert.equal(statements.filter(([sql]) => sql.startsWith('INSERT')).length, 1);
+  assert.match(statements[0][0], /WITHOUT ROWID/);
+});

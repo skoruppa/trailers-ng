@@ -67,7 +67,7 @@ export function idsPolicy(ids) {
 }
 
 export function appleCacheKey(storefront, apple) {
-  return `apple:v1:${storefront}:${apple.kind}:${apple.id}`;
+  return `apple:v2:${storefront}:${apple.kind}:${apple.id}`;
 }
 
 export function appleTrailers(preview, languages, storefront, apple, origin) {

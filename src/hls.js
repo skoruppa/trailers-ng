@@ -38,6 +38,11 @@ function lines(playlist) {
   return typeof playlist === 'string' ? playlist.trim().split(/\r?\n/) : [];
 }
 
+function isSdrVariant(attributes) {
+  const range = attribute(attributes, 'VIDEO-RANGE') ?? 'SDR';
+  return range === 'SDR' && !/\b(?:dvh1|dvhe|dva1|dvav)\./.test(attribute(attributes, 'CODECS') ?? '');
+}
+
 export function describePlaylist(playlist) {
   const all = lines(playlist);
   if (all[0] !== '#EXTM3U') return null;
@@ -51,7 +56,9 @@ export function describePlaylist(playlist) {
         if (language) audio.add(language);
       }
     } else if (line.startsWith('#EXT-X-STREAM-INF:')) {
-      const [width, rawHeight] = (attribute(parseAttributes(line), 'RESOLUTION') ?? '').split('x');
+      const attributes = parseAttributes(line);
+      if (!isSdrVariant(attributes)) continue;
+      const [width, rawHeight] = (attribute(attributes, 'RESOLUTION') ?? '').split('x');
       const value = nominalHeight(width, rawHeight) ?? 0;
       if (value > height) height = value;
     }
@@ -94,7 +101,7 @@ export function playlistForLanguage(playlist, baseUrl, language) {
     const group = attribute(attributes, 'AUDIO');
     const uri = absoluteUri(all[index + 1]?.trim(), baseUrl);
     if (!renditions.has(group) || !uri || !attributes.has('BANDWIDTH')) continue;
-    if (/\b(?:dvh1|dvhe|dva1|dvav)\./.test(attribute(attributes, 'CODECS') ?? '')) continue;
+    if (!isSdrVariant(attributes)) continue;
     attributes.delete('SUBTITLES');
     attributes.delete('CLOSED-CAPTIONS');
     attributes.delete('PATHWAY-ID');

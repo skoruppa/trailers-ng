@@ -535,7 +535,7 @@ test('tmdb details map to release info', async () => {
   );
 });
 
-test('playlist rewrite drops dolby vision variants', () => {
+test('playlist rewrite keeps only sdr variants', () => {
   const playlist = [
     '#EXTM3U',
     '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="en-US",NAME="English",URI="audio/en.m3u8"',
@@ -547,7 +547,6 @@ test('playlist rewrite drops dolby vision variants', () => {
     'video/sdr.m3u8'
   ].join('\n');
   const rewritten = playlistForLanguage(playlist, 'https://example.com/master.m3u8', 'en');
-  assert.doesNotMatch(rewritten, /dvh1|dv\.m3u8/);
-  assert.match(rewritten, /hdr10\.m3u8/);
+  assert.doesNotMatch(rewritten, /dvh1|dv\.m3u8|hdr10\.m3u8/);
   assert.match(rewritten, /sdr\.m3u8/);
 });

@@ -21,7 +21,7 @@ It is meant to be used as a trailer source for a metadata addon such as AIOMetad
 | --- | --- | --- |
 | Plex (Internet Video Archive) | English | Several trailers per title, thumbnails, durations |
 | Rotten Tomatoes (Fandango) | English | Titles, descriptions, thumbnails, durations |
-| Apple TV | Depends on the title | Uses the storefront of the chosen language: Portuguese (Portugal) uses the PT store, Portuguese (Brazil) the BR one. Some trailers carry many dubbed audio tracks; the addon serves a playlist with only the chosen language |
+| Apple TV | Depends on the title | Uses the storefront of the chosen language: Portuguese (Portugal) uses the PT store, Portuguese (Brazil) the BR one. Some trailers carry many dubbed audio tracks; the addon serves a playlist with only the chosen language. HDR10 and Dolby Vision variants are left out |
 | Filmweb | Polish | Polish trailers |
 | MUBI | Depends on the country | One trailer per country version, for example French or German; kept only when the file is in the requested language. Portuguese (Brazil) gets the Brazilian trailers |
 | AlloCiné, Filmstarts, SensaCine, AdoroCinema, Beyazperde | French, German, Spanish, Brazilian Portuguese, Turkish | The Webedia sites share one id. Dubbed and subtitled versions count as the site's language, original versions as the film's original language. Movies only |

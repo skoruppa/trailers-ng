@@ -31,6 +31,6 @@ export async function applePreview(fetcher, { id, kind }, storefront) {
   if (!page) return null;
   const playlist = await fetchText(fetcher, page.url, { strict: true });
   const details = describePlaylist(playlist);
-  if (!details || details.protected) return null;
+  if (!details || details.protected || !details.height) return null;
   return { ...page, audio: details.audio, height: details.height };
 }

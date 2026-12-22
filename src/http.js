@@ -13,7 +13,7 @@ function retryDelay(response) {
   return Number.isFinite(seconds) && seconds >= 0 ? Math.min(seconds * 1000, MAX_RETRY_WAIT_MS) : MAX_RETRY_WAIT_MS;
 }
 
-export async function fetchText(fetcher, url, { timeout = DEFAULT_TIMEOUT_MS, strict = false, ...options } = {}) {
+export async function fetchText(fetcher, url, { timeout = DEFAULT_TIMEOUT_MS, strict = false, bodyStatuses = [], ...options } = {}) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let response;
     try {
@@ -22,7 +22,7 @@ export async function fetchText(fetcher, url, { timeout = DEFAULT_TIMEOUT_MS, st
       if (strict) throw new SourceUnavailableError(`${url}: ${error?.message ?? error}`);
       return null;
     }
-    if (response.ok) {
+    if (response.ok || bodyStatuses.includes(response.status)) {
       try {
         return await response.text();
       } catch (error) {

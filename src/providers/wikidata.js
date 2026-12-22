@@ -9,6 +9,7 @@ const HEADERS = { 'User-Agent': 'trailers-ng/0.1 (self-hosted Stremio trailer ad
 const ENTITY_ID = /^Q[1-9]\d*$/;
 const APPLE_ID = /^umc\.cmc\.[a-z0-9]+$/i;
 const NUMERIC_ID = /^\d+$/;
+const NOT_FOUND = 'not-found';
 const schedule = createLimiter({ concurrency: 2, intervalMs: 250, maxWaitMs: 4000 });
 
 const LANGUAGE_CODES = {
@@ -41,10 +42,14 @@ async function entityData(fetcher, id) {
 async function entityIdFromHub(fetcher, { property, value }) {
   const data = await fetchJson(fetcher, `${HUB}/${property}:${encodeURIComponent(value)}?site=wikidata&format=json`, {
     headers: HEADERS,
-    strict: true
+    strict: true,
+    bodyStatuses: [400]
   });
   const id = data?.origin?.qid;
-  return ENTITY_ID.test(id ?? '') ? id : null;
+  if (ENTITY_ID.test(id ?? '')) return id;
+  if (data?.message === 'no id found') return NOT_FOUND;
+  if (data?.message) throw new SourceUnavailableError(`Wikidata Hub: ${data.message}`);
+  return null;
 }
 
 async function entityIdsFromSearch(fetcher, { property, value }) {
@@ -73,6 +78,7 @@ async function findEntity(fetcher, ref) {
     hubFailed = true;
     return null;
   });
+  if (hubId === NOT_FOUND) return null;
   if (hubId) {
     const entity = await entityData(fetcher, hubId);
     if (matches(entity)) return entity;

@@ -197,17 +197,17 @@ test('wikidata failures are errors, not missing titles', async () => {
     [/hub\.toolforge\.org/, null],
     [/wikidata\.org\/w\/api\.php/, { error: { code: 'ratelimited' } }]
   ]);
-  await assert.rejects(lookupIds(throttledSearch, 'tt0000001'), /Wikidata search failed: ratelimited/);
+  await assert.rejects(lookupIds(throttledSearch, 'tt0000001'), /Wikidata Hub failed/);
 
   const hubDown = fakeFetcher([
     [/wikidata\.org\/w\/api\.php/, { query: { search: [] } }]
   ]);
   const failingHub = async (url, options) => (String(url).includes('hub.toolforge.org') ? Promise.reject(new Error('down')) : hubDown(url, options));
-  await assert.rejects(lookupIds(failingHub, 'tt0000001'), /Hub failed/);
+  assert.equal(await lookupIds(failingHub, 'tt0000001'), null);
 
   const notFound = fakeFetcher([
-    [/hub\.toolforge\.org/, { origin: {} }],
-    [/wikidata\.org\/w\/api\.php/, { query: { search: [] } }]
+    [/hub\.toolforge\.org/, { message: 'no id found' }],
+    [/wikidata\.org\/w\/api\.php/, { error: { code: 'ratelimited' } }]
   ]);
   assert.equal(await lookupIds(notFound, 'tt0000001'), null);
 });

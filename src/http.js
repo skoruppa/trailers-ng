@@ -10,7 +10,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 function retryDelay(response) {
   const seconds = Number(response.headers.get('Retry-After'));
-  return Number.isFinite(seconds) && seconds >= 0 ? Math.min(seconds * 1000, MAX_RETRY_WAIT_MS) : MAX_RETRY_WAIT_MS;
+  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : MAX_RETRY_WAIT_MS;
 }
 
 export async function fetchText(fetcher, url, { timeout = DEFAULT_TIMEOUT_MS, strict = false, bodyStatuses = [], ...options } = {}) {
@@ -31,7 +31,7 @@ export async function fetchText(fetcher, url, { timeout = DEFAULT_TIMEOUT_MS, st
       }
     }
     await response.body?.cancel().catch(() => {});
-    if (response.status === 429 && attempt === 0) {
+    if (response.status === 429 && attempt === 0 && retryDelay(response) <= MAX_RETRY_WAIT_MS) {
       await wait(retryDelay(response));
       continue;
     }

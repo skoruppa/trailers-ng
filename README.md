@@ -28,7 +28,7 @@ It is meant to be used as a trailer source for a metadata addon such as AIOMetad
 
 There are two Portuguese languages: `pt` is Portuguese (Portugal) and `pt-br` is Portuguese (Brazil). `pt-br` gets the AdoroCinema trailers, the Brazilian MUBI trailers and the Brazilian Apple TV store, while `pt` gets the Portuguese Apple TV store and the Portuguese (pt-PT) YouTube trailers from TMDB.
 
-Titles are matched by IMDb id (`tt…`) or TMDB id (`tmdb:…`); TMDB ids are mapped through Wikidata. Note that AIOMetadata only asks trailer addons by IMDb id. YouTube trailers are added after the direct files, at most four per language. Plex is queried by IMDb id directly; the ids of the other services come from Wikidata (through Wikidata Hub and `Special:EntityData`). Wikidata requests go through a queue: at most 2 at a time and 4 per second, and a request that waits longer than 4 seconds is dropped for that lookup.
+Titles are matched by IMDb id (`tt…`) or TMDB id (`tmdb:…`); TMDB ids are mapped through Wikidata. Note that AIOMetadata only asks trailer addons by IMDb id. YouTube trailers are added after the direct files, at most four per language. Plex is queried by IMDb id directly; the ids of the other services come from Wikidata (through the Wikidata API and `Special:EntityData`, with Wikidata Hub as a fallback). Wikidata requests go through a queue: at most 2 at a time and 4 per second, and a request that waits longer than 4 seconds is dropped for that lookup.
 
 Resolved ids are cached for a year when all of them were found. When some are missing they are refreshed monthly, since Wikidata entries can gain ids later.
 

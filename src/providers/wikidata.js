@@ -9,7 +9,6 @@ const HEADERS = { 'User-Agent': 'trailers-ng/0.1 (self-hosted Stremio trailer ad
 const ENTITY_ID = /^Q[1-9]\d*$/;
 const APPLE_ID = /^umc\.cmc\.[a-z0-9]+$/i;
 const NUMERIC_ID = /^\d+$/;
-const NOT_FOUND = 'not-found';
 const schedule = createLimiter({ concurrency: 2, intervalMs: 250, maxWaitMs: 4000 });
 
 const LANGUAGE_CODES = {
@@ -47,9 +46,8 @@ async function entityIdFromHub(fetcher, { property, value }) {
   });
   const id = data?.origin?.qid;
   if (ENTITY_ID.test(id ?? '')) return id;
-  if (data?.message === 'no id found') return NOT_FOUND;
-  if (data?.message) throw new SourceUnavailableError(`Wikidata Hub: ${data.message}`);
-  return null;
+  if (data?.message === 'no id found') return null;
+  throw new SourceUnavailableError(`Wikidata Hub failed: ${data?.message ?? 'no id in the answer'}`);
 }
 
 async function entityIdsFromSearch(fetcher, { property, value }) {
@@ -73,21 +71,12 @@ async function entityIdsFromSearch(fetcher, { property, value }) {
 
 async function findEntity(fetcher, ref) {
   const matches = entity => claimValues(entity, ref.property).map(String).includes(String(ref.value));
-  let hubFailed = false;
-  const hubId = await entityIdFromHub(fetcher, ref).catch(() => {
-    hubFailed = true;
-    return null;
-  });
-  if (hubId === NOT_FOUND) return null;
-  if (hubId) {
-    const entity = await entityData(fetcher, hubId);
-    if (matches(entity)) return entity;
-  }
-  for (const id of await entityIdsFromSearch(fetcher, ref)) {
+  const found = await entityIdsFromSearch(fetcher, ref).catch(() => null);
+  const ids = found ?? [await entityIdFromHub(fetcher, ref)].filter(Boolean);
+  for (const id of ids) {
     const entity = await entityData(fetcher, id);
     if (matches(entity)) return entity;
   }
-  if (hubFailed) throw new SourceUnavailableError(`Wikidata Hub failed and search found nothing for ${ref.key}`);
   return null;
 }
 

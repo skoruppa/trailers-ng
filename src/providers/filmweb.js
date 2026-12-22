@@ -25,13 +25,19 @@ export function parseFilmwebVideoPage(html) {
   return {
     url,
     name: name ? decodeHtml(name[1]).trim() : null,
-    thumbnail: httpsUrl(thumbnail ? decodeHtml(thumbnail[1]) : null),
+    thumbnail: pageThumbnailUrl(httpsUrl(thumbnail ? decodeHtml(thumbnail[1]) : null)),
     height: height || null
   };
 }
 
+const THUMBNAIL_SIZE = 4;
+
 function thumbnailUrl(path) {
-  return typeof path === 'string' && /^\/[\w/.$-]+\.jpg$/.test(path) ? `${IMAGE_ORIGIN}${path.replace('$', '6')}` : null;
+  return typeof path === 'string' && /^\/[\w/.$-]+\.jpg$/.test(path) ? `${IMAGE_ORIGIN}${path.replace('$', THUMBNAIL_SIZE)}` : null;
+}
+
+function pageThumbnailUrl(url) {
+  return url?.replace(/^(https:\/\/fwcdn\.pl\/webv\/.+\.)\d+(\.jpg)$/, `$1${THUMBNAIL_SIZE}$2`) ?? null;
 }
 
 export function parseFilmwebVideoList(html) {

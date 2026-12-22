@@ -94,6 +94,7 @@ export function playlistForLanguage(playlist, baseUrl, language) {
     const group = attribute(attributes, 'AUDIO');
     const uri = absoluteUri(all[index + 1]?.trim(), baseUrl);
     if (!renditions.has(group) || !uri || !attributes.has('BANDWIDTH')) continue;
+    if (/\b(?:dvh1|dvhe|dva1|dvav)\./.test(attribute(attributes, 'CODECS') ?? '')) continue;
     attributes.delete('SUBTITLES');
     attributes.delete('CLOSED-CAPTIONS');
     attributes.delete('PATHWAY-ID');

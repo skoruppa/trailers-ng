@@ -76,10 +76,7 @@ export function appleTrailers(preview, languages, storefront, apple, origin) {
     .filter(language => preview.audio.includes(baseLanguage(language)))
     .map(language => ({
       source: 'apple',
-      url:
-        preview.audio.length === 1
-          ? preview.url
-          : `${origin}/hls/${language}/${storefront}/${apple.kind}/${apple.id}.m3u8`,
+      url: `${origin}/hls/${language}/${storefront}/${apple.kind}/${apple.id}.m3u8`,
       title: 'Trailer',
       thumbnail: preview.thumbnail,
       durationSec: null,
@@ -141,7 +138,7 @@ async function resolveWithin(deadline, { fetcher, cached, waitUntil, ref, type, 
     tasks.push(
       resolveFilmwebId({ fetcher, cached, options, ids, key: ref.key, type, soft }).then(filmweb =>
         filmweb
-          ? cached(`filmweb:v3:${filmweb}`, policy, () => filmwebTrailers(fetcher, { filmweb, originalLanguage: ids.originalLanguage }), options)
+          ? cached(`filmweb:v4:${filmweb}`, policy, () => filmwebTrailers(fetcher, { filmweb, originalLanguage: ids.originalLanguage }), options)
           : []
       )
     );

@@ -285,7 +285,7 @@ test('filmweb video page accepts webm files', async () => {
   );
   assert.equal(page.url, 'https://fwcdn.pl/video/trailer/Oppenheimer___Official_Trailer.vp9.1080p.webm');
   assert.equal(page.height, 1080);
-  assert.equal(page.thumbnail, 'https://fwcdn.pl/webv/36/19/63619/63619.6.jpg');
+  assert.equal(page.thumbnail, 'https://fwcdn.pl/webv/36/19/63619/63619.4.jpg');
   assert.equal(parseFilmwebVideoPage('<span itemprop="contentUrl" content="https://fwcdn.pl/video/a.mov"></span>'), null);
 });
 
@@ -533,4 +533,21 @@ test('tmdb details map to release info', async () => {
     ),
     { released: '2016-07-15', lastAir: '2025-12-31', upcoming: false, ended: true }
   );
+});
+
+test('playlist rewrite drops dolby vision variants', () => {
+  const playlist = [
+    '#EXTM3U',
+    '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",LANGUAGE="en-US",NAME="English",URI="audio/en.m3u8"',
+    '#EXT-X-STREAM-INF:BANDWIDTH=9000000,VIDEO-RANGE=PQ,CODECS="dvh1.05.06,mp4a.40.2",AUDIO="a",RESOLUTION=3840x2160',
+    'video/dv.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=8000000,VIDEO-RANGE=PQ,CODECS="hvc1.2.20000000.H150.B0,mp4a.40.2",AUDIO="a",RESOLUTION=3840x2160',
+    'video/hdr10.m3u8',
+    '#EXT-X-STREAM-INF:BANDWIDTH=5000000,VIDEO-RANGE=SDR,CODECS="avc1.640028,mp4a.40.2",AUDIO="a",RESOLUTION=1920x1080',
+    'video/sdr.m3u8'
+  ].join('\n');
+  const rewritten = playlistForLanguage(playlist, 'https://example.com/master.m3u8', 'en');
+  assert.doesNotMatch(rewritten, /dvh1|dv\.m3u8/);
+  assert.match(rewritten, /hdr10\.m3u8/);
+  assert.match(rewritten, /sdr\.m3u8/);
 });

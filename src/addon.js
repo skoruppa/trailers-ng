@@ -1,12 +1,12 @@
-import { createCachedLookup, createMemoryStore } from './cache.js';
+import { createCachedLookup, createMemoryStore, createRecordCache } from './cache.js';
 import { decodeConfig, LANGUAGES } from './config.js';
 import { configurePage } from './configure.js';
 import { toFusionLinks, toTrailerStreams } from './format.js';
 import { fetchText } from './http.js';
 import { playlistForLanguage } from './hls.js';
-import { applePreview } from './providers/apple.js';
 import { appleCacheKey, resolveTrailers, sourcePolicy } from './resolve.js';
 import { ID_PREFIXES, parseMediaId } from './ids.js';
+import { createSources } from './sources.js';
 
 export const VERSION = '0.3.1';
 
@@ -56,13 +56,15 @@ export function createAddon({
   deadlineMs = 5500
 } = {}) {
   const cached = createCachedLookup(store);
+  const openRecord = createRecordCache(store);
+  const ownSources = createSources({ fetcher, cached, tmdbApiKey, plexToken });
 
-  async function serveMeta(type, rawId, config, origin, waitUntil) {
+  async function serveMeta(type, rawId, config, origin, waitUntil, sources) {
     const ref = TYPES.includes(type) ? parseMediaId(rawId, type) : null;
     if (!ref) return json({ error: 'Not found' }, 404);
     const id = ref.key;
     const { title, trailers, partial, stage } = await resolveTrailers({
-      fetcher, cached, waitUntil, ref, type, config, origin, tmdbApiKey, plexToken, deadlineMs
+      sources, openRecord, waitUntil, ref, type, config, origin, tmdb: Boolean(tmdbApiKey), deadlineMs
     });
     const meta = { id, type, name: title ?? id, trailerStreams: toTrailerStreams(trailers) };
     if (config.fusion) meta.links = toFusionLinks(trailers);
@@ -74,7 +76,7 @@ export function createAddon({
     if (!/^[a-z]{2}(?:-[a-z]{2})?$/.test(language ?? '') || !/^[a-z]{2}$/.test(storefront ?? '')) return null;
     if (!['movie', 'show'].includes(kind) || !APPLE_ID.test(id ?? '') || !file.endsWith('.m3u8')) return null;
     const apple = { id, kind };
-    const preview = await cached(appleCacheKey(storefront, apple), sourcePolicy('new'), () => applePreview(fetcher, apple, storefront), {
+    const preview = await cached(appleCacheKey(storefront, apple), sourcePolicy('new'), () => ownSources.apple(apple, storefront), {
       waitUntil
     });
     if (!preview) return null;
@@ -85,7 +87,7 @@ export function createAddon({
     });
   }
 
-  return async function handle(request, { waitUntil, origin } = {}) {
+  return async function handle(request, { waitUntil, origin, sources = ownSources } = {}) {
     const url = new URL(request.url);
     const base = origin ?? url.origin;
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
@@ -110,7 +112,7 @@ export function createAddon({
       });
     }
     if (head === 'meta' && rest.length === 2 && rest[1].endsWith('.json')) {
-      return serveMeta(rest[0], rest[1].slice(0, -'.json'.length), config, base, waitUntil);
+      return serveMeta(rest[0], rest[1].slice(0, -'.json'.length), config, base, waitUntil, sources);
     }
     if (head === 'hls' && rest.length === 4) {
       const response = await serveHls(rest, waitUntil);

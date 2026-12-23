@@ -49,7 +49,8 @@ export async function rottenTomatoesTrailers(fetcher, { rottenTomatoes }) {
   if (!rottenTomatoes) return [];
   const html = await fetchText(fetcher, `https://www.rottentomatoes.com/${rottenTomatoes}/videos`, {
     headers: { 'User-Agent': BROWSER_USER_AGENT },
-    strict: true
+    strict: true,
+    until: ['id="videos"', '</script>']
   });
   const videos = parseVideoList(html)
     .filter(video => KINDS[video?.videoType])

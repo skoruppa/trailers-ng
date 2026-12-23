@@ -13,7 +13,34 @@ function retryDelay(response) {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : MAX_RETRY_WAIT_MS;
 }
 
-export async function fetchText(fetcher, url, { timeout = DEFAULT_TIMEOUT_MS, strict = false, bodyStatuses = [], ...options } = {}) {
+async function readUntil(body, markers) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const parts = [];
+  let found = 0;
+  let unread = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return parts.join('') + decoder.decode();
+    const part = decoder.decode(value, { stream: true });
+    parts.push(part);
+    unread += part;
+    for (let index; found < markers.length && (index = unread.indexOf(markers[found])) !== -1; found += 1) {
+      unread = unread.slice(index + markers[found].length);
+    }
+    if (found === markers.length) {
+      await reader.cancel().catch(() => {});
+      return parts.join('');
+    }
+    unread = unread.slice(-markers[found].length);
+  }
+}
+
+export async function fetchText(
+  fetcher,
+  url,
+  { timeout = DEFAULT_TIMEOUT_MS, strict = false, bodyStatuses = [], until, ...options } = {}
+) {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let response;
     try {
@@ -24,7 +51,7 @@ export async function fetchText(fetcher, url, { timeout = DEFAULT_TIMEOUT_MS, st
     }
     if (response.ok || bodyStatuses.includes(response.status)) {
       try {
-        return await response.text();
+        return until && response.body ? await readUntil(response.body, until) : await response.text();
       } catch (error) {
         if (strict) throw new SourceUnavailableError(`${url}: ${error?.message ?? error}`);
         return null;

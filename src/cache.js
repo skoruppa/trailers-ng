@@ -34,34 +34,58 @@ export function createCacheApiStore(cache, origin = 'https://trailers-ng.cache')
   };
 }
 
-export function createD1Store(db) {
-  let ready;
-  const init = () => {
-    ready ??= db
-      .prepare(
-        'CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL) WITHOUT ROWID'
-      )
-      .run()
-      .catch(error => {
-        ready = undefined;
-        throw error;
+function batchReads(load) {
+  let batch = null;
+  return async key => {
+    if (!batch) {
+      const keys = new Set();
+      const entries = Promise.resolve().then(() => {
+        batch = null;
+        return load([...keys]);
       });
-    return ready;
+      batch = { keys, entries };
+    }
+    const { keys, entries } = batch;
+    keys.add(key);
+    return (await entries).get(key);
   };
+}
+
+const CREATE_TABLE =
+  'CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL) WITHOUT ROWID';
+
+export function createD1Store(db) {
+  async function withTable(query) {
+    try {
+      return await query();
+    } catch (error) {
+      if (!/no such table/i.test(error?.message ?? '')) throw error;
+      await db.prepare(CREATE_TABLE).run();
+      return query();
+    }
+  }
+  const read = batchReads(async keys => {
+    const { results } = await withTable(() =>
+      db
+        .prepare(`SELECT key, value FROM entries WHERE key IN (${keys.map(() => '?').join(', ')}) AND expires_at > ?`)
+        .bind(...keys, Date.now())
+        .all()
+    );
+    return new Map(results.map(row => [row.key, row.value]));
+  });
   return {
     async get(key) {
-      await init();
-      const row = await db.prepare('SELECT value, expires_at FROM entries WHERE key = ?').bind(key).first();
-      if (!row || row.expires_at <= Date.now()) return undefined;
-      return JSON.parse(row.value);
+      const value = await read(key);
+      return value === undefined ? undefined : JSON.parse(value);
     },
-    async set(key, value, ttlSeconds, { unchanged = false } = {}) {
-      if (unchanged) return;
-      await init();
-      await db
-        .prepare('INSERT OR REPLACE INTO entries (key, value, expires_at) VALUES (?, ?, ?)')
-        .bind(key, JSON.stringify(value), Date.now() + ttlSeconds * 1000)
-        .run();
+    async set(key, value, ttlSeconds) {
+      const text = JSON.stringify(value);
+      await withTable(() =>
+        db
+          .prepare('INSERT OR REPLACE INTO entries (key, value, expires_at) VALUES (?, ?, ?)')
+          .bind(key, text, Date.now() + ttlSeconds * 1000)
+          .run()
+      );
     }
   };
 }
@@ -79,9 +103,9 @@ export function createLayeredStore(stores) {
       }
       return undefined;
     },
-    async set(key, value, ttlSeconds, options) {
+    async set(key, value, ttlSeconds) {
       await Promise.all(
-        stores.map(store => Promise.resolve().then(() => store.set(key, value, ttlSeconds, options)).catch(() => {}))
+        stores.map(store => Promise.resolve().then(() => store.set(key, value, ttlSeconds)).catch(() => {}))
       );
     }
   };
@@ -97,15 +121,14 @@ function lifetime(policy, value) {
 export function createCachedLookup(store, { now = () => Date.now() } = {}) {
   const pending = new Map();
 
-  function refresh(key, policy, load, previous) {
+  function refresh(key, policy, load) {
     if (pending.has(key)) return pending.get(key);
     const work = (async () => {
       const value = await load();
       const { fresh, keep } = lifetime(policy, value);
       if (keep > 0) {
-        const unchanged = previous !== undefined && JSON.stringify(previous) === JSON.stringify(value);
         try {
-          await store.set(key, { v: value, r: now() + fresh * 1000 }, keep, { unchanged });
+          await store.set(key, { v: value, r: now() + fresh * 1000 }, keep);
         } catch {
           return value;
         }
@@ -126,7 +149,7 @@ export function createCachedLookup(store, { now = () => Date.now() } = {}) {
     }
     if (entry && typeof entry === 'object' && 'v' in entry) {
       if (entry.r > now()) return entry.v;
-      const background = refresh(key, policy, load, entry.v).catch(() => entry.v);
+      const background = refresh(key, policy, load).catch(() => entry.v);
       if (waitUntil) {
         waitUntil(background);
         return entry.v;
@@ -134,5 +157,86 @@ export function createCachedLookup(store, { now = () => Date.now() } = {}) {
       return background;
     }
     return refresh(key, policy, load);
+  };
+}
+
+const MAX_REFRESHES_PER_REQUEST = 1;
+const MIGRATED_SHARE = 0.2;
+const ADOPTED_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
+
+export function createRecordCache(store, { now = () => Date.now(), random = Math.random } = {}) {
+  const pending = new Map();
+
+  return async function openRecord(key, { waitUntil } = {}) {
+    const running = new Set();
+    let entries = {};
+    let readable = true;
+    try {
+      entries = (await store.get(key)) ?? {};
+    } catch {
+      readable = false;
+    }
+    let separate = readable && !Object.keys(entries).length;
+    let adopted = false;
+    let changed = false;
+    let refreshes = MAX_REFRESHES_PER_REQUEST;
+    const migrate = !separate || random() < MIGRATED_SHARE;
+
+    function track(task) {
+      running.add(task);
+      task.catch(() => {}).finally(() => running.delete(task));
+      return task;
+    }
+
+    async function adopt(name) {
+      const entry = await store.get(name).catch(() => undefined);
+      if (entry && typeof entry === 'object' && 'v' in entry) {
+        adopted = true;
+        if (migrate) changed = true;
+        else refreshes = 0;
+        entries[name] ??= { v: entry.v, r: entry.r, e: Math.max(entry.r, now()) + ADOPTED_KEEP_MS };
+      }
+      separate = adopted;
+      return entries[name];
+    }
+
+    async function load(name, policy, loader) {
+      const id = `${key} ${name}`;
+      const joined = pending.get(id);
+      const work = joined ?? Promise.resolve().then(loader);
+      if (!joined) {
+        pending.set(id, work);
+        work.finally(() => pending.delete(id)).catch(() => {});
+      }
+      const value = await work;
+      const { fresh, keep } = lifetime(policy, value);
+      if (keep > 0) {
+        entries[name] = { v: value, r: now() + fresh * 1000, e: now() + keep * 1000 };
+        if (!joined) changed = true;
+      }
+      return value;
+    }
+
+    async function cached(name, policy, loader) {
+      const entry = entries[name] ?? (separate ? await adopt(name) : undefined);
+      if (!entry || entry.e <= now()) return track(load(name, policy, loader));
+      if (entry.r > now()) return entry.v;
+      if (!waitUntil) return track(load(name, policy, loader)).catch(() => entry.v);
+      if (refreshes > 0) {
+        refreshes -= 1;
+        track(load(name, policy, loader)).catch(() => {});
+      }
+      return entry.v;
+    }
+
+    async function save() {
+      while (running.size) await Promise.allSettled(running);
+      if (!changed || !readable) return;
+      const kept = Object.fromEntries(Object.entries(entries).filter(([, entry]) => entry.e > now()));
+      const expires = Math.max(...Object.values(kept).map(entry => entry.e));
+      if (Number.isFinite(expires)) await store.set(key, kept, Math.ceil((expires - now()) / 1000));
+    }
+
+    return { cached, track, save };
   };
 }

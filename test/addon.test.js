@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createAddon } from '../src/addon.js';
+import { createMemoryStore } from '../src/cache.js';
 import { encodeConfig } from '../src/config.js';
 import {
   APPLE_PAGE,
@@ -154,6 +155,25 @@ test('source results are cached between requests', async () => {
   assert.equal(fetcher.calls.length, first);
 });
 
+test('english sources are asked only when the preferred language has no trailer', async () => {
+  const english = /plex\.tv|rottentomatoes|theplatform|tv\.apple\.com\/us/;
+  const found = fakeFetcher(routes());
+  await get(createAddon({ fetcher: found }), '/pl+en/meta/movie/tt15398776.json');
+  assert.equal(found.calls.some(call => english.test(call.url)), false);
+
+  const missing = fakeFetcher(routes().filter(([pattern]) => !/filmweb|apple/.test(String(pattern))));
+  await get(createAddon({ fetcher: missing }), '/pl+en/meta/movie/tt15398776.json');
+  assert.ok(missing.calls.some(call => english.test(call.url)));
+});
+
+test('a new title is stored with a single write', async () => {
+  const store = createMemoryStore();
+  const writes = [];
+  const counting = { get: key => store.get(key), set: (key, ...rest) => (writes.push(key), store.set(key, ...rest)) };
+  await get(createAddon({ fetcher: fakeFetcher(routes()), store: counting }), '/pl+en/meta/movie/tt15398776.json');
+  assert.deepEqual(writes, ['title:v1:movie:tt15398776']);
+});
+
 test('concurrent requests for the same title share one lookup per source', async () => {
   const config = encodeConfig({ lang: 'pl', english: true });
   const path = `/${config}/meta/movie/tt15398776.json`;
@@ -193,15 +213,14 @@ test('youtube trailers from cinemeta fill in when no direct trailer exists', asy
 test('youtube trailers in the preferred language follow the direct ones', async () => {
   const fetcher = fakeFetcher([
     ...routes().filter(([pattern]) => !/filmweb|apple/.test(String(pattern))),
-    [/api\.themoviedb\.org\/3\/find\/tt15398776/, { movie_results: [{ id: 872585 }] }],
     [
-      /api\.themoviedb\.org\/3\/movie\/872585\/videos/,
+      /api\.themoviedb\.org\/3\/movie\/tt15398776\?/,
       {
-        results: [
+        videos: { results: [
           { site: 'YouTube', key: 'plTrailer01', type: 'Trailer', iso_639_1: 'pl', name: 'Oppenheimer zwiastun PL', official: true },
           { site: 'YouTube', key: 'enTrailer01', type: 'Trailer', iso_639_1: 'en', name: 'Official Trailer', official: true },
           { site: 'Vimeo', key: 'vimeo', type: 'Trailer', iso_639_1: 'pl', name: 'Vimeo' }
-        ]
+        ] }
       }
     ]
   ]);
@@ -235,10 +254,9 @@ test('fusion links are added only when enabled in the config, the same for every
 
 function tmdbRoutes() {
   return [
-    [/api\.themoviedb\.org\/3\/find\/tt15398776/, { movie_results: [{ id: 872585 }] }],
     [
-      /api\.themoviedb\.org\/3\/movie\/872585\/videos/,
-      { results: [{ site: 'YouTube', key: 'plTrailer01', type: 'Trailer', iso_639_1: 'pl', name: 'Zwiastun PL', official: true }] }
+      /api\.themoviedb\.org\/3\/movie\/tt15398776\?/,
+      { videos: { results: [{ site: 'YouTube', key: 'plTrailer01', type: 'Trailer', iso_639_1: 'pl', name: 'Zwiastun PL', official: true }] } }
     ]
   ];
 }
@@ -265,14 +283,12 @@ test('preferred language youtube trailers are skipped when there are enough dire
 test('youtube trailers can be turned off', async () => {
   const fetcher = fakeFetcher([
     ...routes(),
-    [/api\.themoviedb\.org\/3\/find\/tt15398776/, { movie_results: [{ id: 872585 }] }],
-    [/api\.themoviedb\.org\/3\/movie\/872585\/videos/, { results: [{ site: 'YouTube', key: 'plTrailer01', type: 'Trailer', iso_639_1: 'pl', name: 'Zwiastun PL' }] }]
+    [/api\.themoviedb\.org\/3\/movie\/tt15398776\?/, { videos: { results: [{ site: 'YouTube', key: 'plTrailer01', type: 'Trailer', iso_639_1: 'pl', name: 'Zwiastun PL' }] } }]
   ]);
   const addon = createAddon({ fetcher, tmdbApiKey: 'key' });
   const { meta } = await (await get(addon, '/pl+en+noyt/meta/movie/tt15398776.json')).json();
   assert.ok(meta.trailerStreams.length > 0);
   assert.ok(meta.trailerStreams.every(stream => !stream.ytId));
-  assert.equal(fetcher.calls.some(call => /themoviedb.*\/videos/.test(call.url)), false);
 });
 
 test('tmdb ids resolve through wikidata to the same trailers', async () => {

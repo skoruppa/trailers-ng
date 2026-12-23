@@ -1,13 +1,6 @@
 import { storefrontFor } from './config.js';
 import { baseLanguage } from './hls.js';
-import { applePreview } from './providers/apple.js';
-import { filmwebTrailers, findFilmwebId } from './providers/filmweb.js';
-import { plexTrailers } from './providers/plex.js';
-import { rottenTomatoesTrailers } from './providers/rottentomatoes.js';
-import { lookupIds } from './providers/wikidata.js';
-import { cinemetaTrailers, tmdbRelease, tmdbTrailers } from './providers/youtube.js';
-import { WEBEDIA_SITES, webediaTrailers } from './providers/webedia.js';
-import { mubiTrailer } from './providers/mubi.js';
+import { WEBEDIA_SITES } from './providers/webedia.js';
 import { selectTrailers } from './select.js';
 
 const HOUR = 60 * 60;
@@ -94,138 +87,129 @@ function createDeadline(ms) {
   return { reached, clear: () => clearTimeout(timer) };
 }
 
-export async function resolveTrailers({ fetcher, cached, waitUntil, ref, type, config, origin, tmdbApiKey, plexToken, deadlineMs }) {
+export async function resolveTrailers({ openRecord, waitUntil, ref, type, deadlineMs, ...context }) {
   const deadline = createDeadline(deadlineMs ?? Infinity);
   try {
-    return await resolveWithin(deadline.reached, { fetcher, cached, waitUntil, ref, type, config, origin, tmdbApiKey, plexToken });
+    const opened = openRecord(`title:v1:${type}:${ref.key}`, { waitUntil });
+    const record = await Promise.race([opened, deadline.reached.then(() => null)]);
+    if (!record) return { title: null, trailers: [], partial: true, stage: 'new' };
+    const result = await resolveWithin(deadline.reached, record, { ...context, ref, type });
+    const saved = record.save().catch(() => {});
+    if (waitUntil) waitUntil(saved);
+    else await saved;
+    return result;
   } finally {
     deadline.clear();
   }
 }
 
-async function resolveWithin(deadline, { fetcher, cached, waitUntil, ref, type, config, origin, tmdbApiKey, plexToken }) {
-  const options = { waitUntil };
+async function resolveWithin(deadline, record, { sources, ref, type, config, origin, tmdb: hasTmdb }) {
   let partial = false;
   const soft = fallback => () => {
     partial = true;
     return fallback;
   };
-  const inTime = (task, fallback) => {
-    waitUntil?.(task.catch(() => {}));
-    return Promise.race([task, deadline.then(soft(fallback))]);
-  };
-  const release = (ref.imdbId || ref.tmdbId) && tmdbApiKey ? releaseInfo({ fetcher, cached, options, ref, type, tmdbApiKey }) : null;
+  const inTime = (task, fallback) => Promise.race([record.track(task), deadline.then(soft(fallback))]);
+
+  const preferred = config.lang;
+  const useEnglish = preferred === 'en' || config.english;
+  const languages = useEnglish && preferred !== 'en' ? [preferred, 'en'] : [preferred];
+  let tmdbRequest;
+  const tmdb = () => (tmdbRequest ??= sources.tmdb({ imdbId: ref.imdbId, tmdbId: ref.tmdbId, type }, languages));
+
+  const release = hasTmdb
+    ? record.cached(`tmdb-release:v1:${type}:${ref.key}`, tmdbReleasePolicy, async () => (await tmdb())?.release ?? null).catch(() => null)
+    : Promise.resolve(null);
   const ids = await inTime(
-    cached(`ids:v5:${type}:${ref.key}`, idsPolicy, () => lookupIds(fetcher, ref, type), options).catch(soft(null)),
+    record
+      .cached(`ids:v5:${type}:${ref.key}`, idsPolicy, async () => {
+        const known = hasTmdb ? await tmdb().catch(() => null) : null;
+        return sources.ids(ref, type, known?.wikidataId);
+      })
+      .catch(soft(null)),
     null
   );
   const imdbId = ids?.imdbId ?? ref.imdbId ?? null;
   const tmdbId = ids?.tmdbId ?? ref.tmdbId ?? null;
-  const preferred = config.lang;
-  const useEnglish = preferred === 'en' || config.english;
-  const languages = useEnglish && preferred !== 'en' ? [preferred, 'en'] : [preferred];
-  const stage = releaseStage({ type, released: ids?.released, tmdb: await inTime(release ?? Promise.resolve(null), null) });
+  const title = ids?.title ?? null;
+  const stage = releaseStage({ type, released: ids?.released, tmdb: await inTime(release, null) });
   const policy = sourcePolicy(stage);
-  const tasks = [];
 
-  if (useEnglish && imdbId) {
-    tasks.push(cached(`plex:v1:${type}:${imdbId}`, policy, () => plexTrailers(fetcher, cached, { imdbId, type }, { plexToken }), options));
-    if (ids?.rottenTomatoes) {
-      tasks.push(cached(`rt:v1:${ids.rottenTomatoes}`, policy, () => rottenTomatoesTrailers(fetcher, ids), options));
+  const directTrailers = async language => {
+    const tasks = [];
+    if (language === 'en' && imdbId) {
+      tasks.push(record.cached(`plex:v1:${type}:${imdbId}`, policy, () => sources.plex({ imdbId, type })));
+      if (ids?.rottenTomatoes) {
+        tasks.push(record.cached(`rt:v1:${ids.rottenTomatoes}`, policy, () => sources.rottenTomatoes({ rottenTomatoes: ids.rottenTomatoes })));
+      }
     }
-  }
-  if (preferred === 'pl' && ids) {
-    tasks.push(
-      resolveFilmwebId({ fetcher, cached, options, ids, key: ref.key, type, soft }).then(filmweb =>
-        filmweb
-          ? cached(`filmweb:v4:${filmweb}`, policy, () => filmwebTrailers(fetcher, { filmweb, originalLanguage: ids.originalLanguage }), options)
-          : []
-      )
-    );
-  }
-  if (WEBEDIA_SITES[preferred] && ids?.allocine) {
-    tasks.push(
-      cached(`webedia:v1:${preferred}:${ids.allocine}`, policy, () => webediaTrailers(fetcher, ids, preferred), options)
-    );
-  }
-  if (ids?.mubi) {
-    for (const language of languages) {
-      tasks.push(cached(`mubi:v1:${language}:${ids.mubi}`, policy, () => mubiTrailer(fetcher, ids.mubi, language), options));
-    }
-  }
-  if (ids?.apple) {
-    for (const language of languages) {
-      const storefront = storefrontFor(language);
+    if (language === 'pl' && ids) {
+      const fromFilmweb = filmweb =>
+        record.cached(`filmweb:v4:${filmweb}`, policy, () => sources.filmweb({ filmweb, originalLanguage: ids.originalLanguage }));
       tasks.push(
-        cached(appleCacheKey(storefront, ids.apple), policy, () => applePreview(fetcher, ids.apple, storefront), options).then(
-          preview => appleTrailers(preview, [language], storefront, ids.apple, origin)
-        )
+        ids.filmweb
+          ? fromFilmweb(ids.filmweb)
+          : searchFilmwebId({ sources, record, ids, key: ref.key, type, soft }).then(filmweb => (filmweb ? fromFilmweb(filmweb) : []))
       );
     }
-  }
+    if (WEBEDIA_SITES[language] && ids?.allocine) {
+      tasks.push(record.cached(`webedia:v1:${language}:${ids.allocine}`, policy, () => sources.webedia({ allocine: ids.allocine, originalLanguage: ids.originalLanguage }, language)));
+    }
+    if (ids?.mubi) {
+      tasks.push(record.cached(`mubi:v1:${language}:${ids.mubi}`, policy, () => sources.mubi(ids.mubi, language)));
+    }
+    if (ids?.apple) {
+      const storefront = storefrontFor(language);
+      tasks.push(
+        record
+          .cached(appleCacheKey(storefront, ids.apple), policy, () => sources.apple(ids.apple, storefront))
+          .then(preview => appleTrailers(preview, [language], storefront, ids.apple, origin))
+      );
+    }
+    return withOrder(await Promise.all(tasks.map(task => inTime(task.catch(soft([])), []))));
+  };
 
-  const [results, youtube] = await Promise.all([
-    Promise.all(tasks.map(task => inTime(task.catch(soft([])), []))),
-    config.youtube
-      ? inTime(youtubeTrailers({ fetcher, cached, options, policy, ref, imdbId, tmdbId, type, languages, tmdbApiKey, soft }), [])
-      : []
-  ]);
-  const direct = withOrder(results);
-  const title = ids?.title ?? null;
+  const tmdbVideos = () =>
+    config.youtube && hasTmdb
+      ? inTime(
+          record
+            .cached(
+              `tmdb-videos:v1:${type}:${tmdbId ? `tmdb:${tmdbId}` : imdbId}:${[...languages].sort().join(',')}`,
+              policy,
+              async () => (await tmdb())?.trailers ?? []
+            )
+            .catch(soft([])),
+          []
+        )
+      : [];
+  const youtubeTrailers = async (language, videos) => {
+    const found = videos.filter(trailer => trailer.lang === language);
+    if (found.length || language !== 'en' || !config.youtube || !imdbId) return found.slice(0, MAX_YOUTUBE_TRAILERS);
+    const fromCinemeta = record.cached(`cinemeta:v1:${type}:${imdbId}`, policy, () => sources.cinemeta({ imdbId, type }));
+    return (await inTime(fromCinemeta.catch(soft([])), [])).slice(0, MAX_YOUTUBE_TRAILERS);
+  };
 
-  const preferredDirect = selectTrailers(direct, [preferred]);
-  const preferredYoutube =
-    preferredDirect.length >= ENOUGH_DIRECT_TRAILERS
-      ? []
-      : youtube.filter(trailer => trailer.lang === preferred).slice(0, MAX_YOUTUBE_TRAILERS);
+  const [direct, videos] = await Promise.all([directTrailers(preferred), tmdbVideos()]);
+  const enoughDirect = selectTrailers(direct, [preferred]).length >= ENOUGH_DIRECT_TRAILERS;
+  const preferredYoutube = enoughDirect ? [] : await youtubeTrailers(preferred, videos);
   const preferredList = selectTrailers([...direct, ...withOrder([preferredYoutube])], [preferred]);
-  if (preferredList.length || !useEnglish) return { title, trailers: preferredList, partial, stage };
+  if (preferredList.length || languages.length === 1) return { title, trailers: preferredList, partial, stage };
 
-  const englishDirect = selectTrailers(direct, ['en']);
+  const englishDirect = selectTrailers([...direct, ...(await directTrailers('en'))], ['en']);
   if (englishDirect.length) return { title, trailers: englishDirect, partial, stage };
-  const englishYoutube = youtube.filter(trailer => trailer.lang === 'en').slice(0, MAX_YOUTUBE_TRAILERS);
+  const englishYoutube = await youtubeTrailers('en', videos);
   return { title, trailers: selectTrailers(withOrder([englishYoutube]), ['en']), partial, stage };
-}
-
-function releaseInfo({ fetcher, cached, options, ref, type, tmdbApiKey }) {
-  return cached(
-    `tmdb-release:v1:${type}:${ref.key}`,
-    tmdbReleasePolicy,
-    () => tmdbRelease(fetcher, { imdbId: ref.imdbId, tmdbId: ref.tmdbId, type }, tmdbApiKey),
-    options
-  ).catch(() => null);
 }
 
 const filmwebIdPolicy = id => (id ? { fresh: 365 * DAY, keep: 730 * DAY } : { fresh: 30 * DAY, keep: 30 * DAY });
 
-function resolveFilmwebId({ fetcher, cached, options, ids, key, type, soft }) {
-  if (ids.filmweb) return Promise.resolve(ids.filmweb);
+function searchFilmwebId({ sources, record, ids, key, type, soft }) {
   const year = ids.released ? Number(ids.released.slice(0, 4)) : null;
-  return cached(
-    `filmweb-id:v1:${key}`,
-    filmwebIdPolicy,
-    () => findFilmwebId(fetcher, { titles: ids.titles, year, type }),
-    options
-  ).catch(soft(null));
+  return record
+    .cached(`filmweb-id:v1:${key}`, filmwebIdPolicy, () => sources.filmwebId({ titles: ids.titles, year, type }))
+    .catch(soft(null));
 }
 
 function withOrder(lists) {
   return lists.flatMap(list => (Array.isArray(list) ? list.map((trailer, order) => ({ ...trailer, order })) : []));
-}
-
-async function youtubeTrailers({ fetcher, cached, options, policy, ref, imdbId, tmdbId, type, languages, tmdbApiKey, soft }) {
-  if (tmdbApiKey && (imdbId || tmdbId)) {
-    const sorted = [...languages].sort();
-    const fromTmdb = await cached(
-      `tmdb-videos:v1:${type}:${tmdbId ? `tmdb:${tmdbId}` : imdbId}:${sorted.join(',')}`,
-      policy,
-      () => tmdbTrailers(fetcher, { imdbId, tmdbId, type }, tmdbApiKey, sorted),
-      options
-    ).catch(soft([]));
-    if (fromTmdb.some(trailer => languages.includes(trailer.lang)) || !languages.includes('en')) return fromTmdb;
-  }
-  if (!languages.includes('en') || !imdbId) return [];
-  return cached(`cinemeta:v1:${type}:${imdbId}`, policy, () => cinemetaTrailers(fetcher, { imdbId, type }), options).catch(
-    soft([])
-  );
 }

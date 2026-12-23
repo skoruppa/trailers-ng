@@ -118,6 +118,8 @@ To use your own domain, add it in the Cloudflare dashboard under Workers, traile
 
 Workers Cache is enabled in `wrangler.toml`, so Cloudflare answers repeated requests from its cache without running the Worker. How long a meta response stays fresh depends on the title: 6 hours for new titles, a week for released ones and two weeks for old movies and ended series, and it is served stale for a while longer (a day, two weeks and a month) while it refreshes. A response is ready within 5.5 seconds, below the 6 second timeout AIOMetadata uses for trailer addons; sources that take longer finish in the background and are stored for the next request, and such a response, or one that missed a source because of an error, is cached for 5 minutes only. AIOMetadata also caches trailer addon results for a day per title.
 
+The Worker is built to fit the Workers Free plan, which allows 10 ms of CPU time per invocation and 100,000 D1 row writes per day. Every source runs in its own invocation of the Worker, everything known about a title is kept in one D1 row, English sources are asked only when the preferred language has no trailer, and a request refreshes at most one outdated source in the background.
+
 ## Self-host
 
 The addon has no runtime dependencies. Results are cached in a SQLite file, so keep it on persistent storage. The addon must be reachable over HTTPS for AIOMetadata and the players, usually behind a reverse proxy; set `PUBLIC_URL` to that public address, because it is used to build the Apple TV playlist links.

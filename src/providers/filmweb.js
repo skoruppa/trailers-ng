@@ -83,7 +83,10 @@ export async function filmwebTrailers(fetcher, { filmweb, originalLanguage }) {
   const videos = await listVideos(fetcher, filmweb);
   const trailers = await Promise.all(
     videos.map(async video => {
-      const html = await fetchText(fetcher, `${ORIGIN}/video/trailer/x-${video.id}`, { headers: HEADERS });
+      const html = await fetchText(fetcher, `${ORIGIN}/video/trailer/x-${video.id}`, {
+        headers: HEADERS,
+        until: ['itemprop="contentUrl"', 'data-video-name=', '>']
+      });
       const page = parseFilmwebVideoPage(html);
       if (!page) return null;
       const title = page.name || video.name || 'Zwiastun';

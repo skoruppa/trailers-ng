@@ -4,6 +4,7 @@ import { fetchJson } from '../http.js';
 const YOUTUBE_ID = /^[A-Za-z0-9_-]{11}$/;
 const TMDB = 'https://api.themoviedb.org/3';
 const CINEMETA = 'https://v3-cinemeta.strem.io';
+const TMDB_TIMEOUT_MS = 3000;
 const KINDS = { Trailer: 'trailer', Teaser: 'teaser' };
 
 function languageKeys() {
@@ -61,14 +62,11 @@ export function tmdbVideosToTrailers(videos) {
     .map(video => youtubeTrailer({ ytId: video.key, title: video.name?.trim(), lang: videoLanguage(video), kind: KINDS[video.type] }));
 }
 
-async function tmdbIdFor(fetcher, { imdbId, tmdbId, type }, apiKey) {
-  const id = Number(tmdbId);
-  if (Number.isSafeInteger(id) && id > 0) return id;
-  if (!imdbId) return null;
+async function seriesIdFor(fetcher, imdbId, apiKey) {
   const find = tmdbRequest(`find/${imdbId}`, apiKey, { external_source: 'imdb_id' });
-  const found = await fetchJson(fetcher, find.url, { headers: find.headers, strict: true });
-  const foundId = (type === 'series' ? found?.tv_results : found?.movie_results)?.[0]?.id;
-  return Number.isSafeInteger(foundId) ? foundId : null;
+  const found = await fetchJson(fetcher, find.url, { headers: find.headers, strict: true, timeout: TMDB_TIMEOUT_MS });
+  const id = found?.tv_results?.[0]?.id;
+  return Number.isSafeInteger(id) ? id : null;
 }
 
 const ENDED_STATUSES = new Set(['Ended', 'Canceled']);
@@ -85,24 +83,21 @@ export function tmdbDetailsToRelease(details, type) {
   };
 }
 
-export async function tmdbRelease(fetcher, { imdbId, tmdbId, type }, apiKey) {
-  const id = await tmdbIdFor(fetcher, { imdbId, tmdbId, type }, apiKey);
+export async function tmdbTitle(fetcher, { imdbId, tmdbId, type }, apiKey, languages) {
+  const series = type === 'series';
+  const id = tmdbId ?? (series ? await seriesIdFor(fetcher, imdbId, apiKey) : imdbId);
   if (!id) return null;
-  const request = tmdbRequest(`${type === 'series' ? 'tv' : 'movie'}/${id}`, apiKey);
-  const details = await fetchJson(fetcher, request.url, { headers: request.headers, strict: true });
-  return tmdbDetailsToRelease(details, type);
-}
-
-export async function tmdbTrailers(fetcher, { imdbId, tmdbId, type }, apiKey, languages) {
-  const media = type === 'series' ? 'tv' : 'movie';
-  const id = await tmdbIdFor(fetcher, { imdbId, tmdbId, type }, apiKey);
-  if (!id) return [];
-  const include = [...new Set(languages.flatMap(language => videoLanguages(language)))];
-  const videos = tmdbRequest(`${media}/${id}/videos`, apiKey, {
-    include_video_language: include.join(',')
+  const request = tmdbRequest(`${series ? 'tv' : 'movie'}/${id}`, apiKey, {
+    append_to_response: 'videos,external_ids',
+    include_video_language: [...new Set(languages.flatMap(language => videoLanguages(language)))].join(',')
   });
-  const data = await fetchJson(fetcher, videos.url, { headers: videos.headers, strict: true });
-  return tmdbVideosToTrailers(data?.results);
+  const details = await fetchJson(fetcher, request.url, { headers: request.headers, strict: true, timeout: TMDB_TIMEOUT_MS });
+  if (!details) return null;
+  return {
+    release: tmdbDetailsToRelease(details, type),
+    trailers: tmdbVideosToTrailers(details.videos?.results),
+    wikidataId: details.external_ids?.wikidata_id ?? null
+  };
 }
 
 export function cinemetaToTrailers(meta) {

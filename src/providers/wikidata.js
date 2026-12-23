@@ -69,8 +69,12 @@ async function entityIdsFromSearch(fetcher, { property, value }) {
   return search.query.search.map(item => item?.title).filter(id => typeof id === 'string' && ENTITY_ID.test(id));
 }
 
-async function findEntity(fetcher, ref) {
+async function findEntity(fetcher, ref, knownId) {
   const matches = entity => claimValues(entity, ref.property).map(String).includes(String(ref.value));
+  if (ENTITY_ID.test(knownId ?? '')) {
+    const entity = await entityData(fetcher, knownId).catch(() => null);
+    if (matches(entity)) return entity;
+  }
   const found = await entityIdsFromSearch(fetcher, ref).catch(() => null);
   const ids = found ?? [await entityIdFromHub(fetcher, ref)].filter(Boolean);
   for (const id of ids) {
@@ -96,10 +100,10 @@ function releaseDate(entity) {
   return released ? new Date(released).toISOString().slice(0, 10) : null;
 }
 
-export async function lookupIds(fetcher, ref, type) {
+export async function lookupIds(fetcher, ref, type, knownId) {
   if (typeof ref === 'string') ref = { key: ref, property: 'P345', value: ref, imdbId: ref };
   fetcher = limitFetcher(fetcher, schedule);
-  const entity = await findEntity(fetcher, ref);
+  const entity = await findEntity(fetcher, ref, knownId);
   if (!entity) return null;
 
   const appleMovie = firstString(entity, 'P9586', APPLE_ID);

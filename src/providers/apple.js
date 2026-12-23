@@ -25,7 +25,8 @@ export function parseApplePage(html) {
 export async function applePreview(fetcher, { id, kind }, storefront) {
   const html = await fetchText(fetcher, `https://tv.apple.com/${storefront}/${kind}/${id}`, {
     headers: { 'User-Agent': BROWSER_USER_AGENT },
-    strict: true
+    strict: true,
+    until: ['</head>']
   });
   const page = parseApplePage(html);
   if (!page) return null;

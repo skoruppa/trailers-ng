@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createCachedLookup, createMemoryStore } from '../src/cache.js';
+import { createCachedLookup, createMemoryStore, createRecordCache } from '../src/cache.js';
 import { decodeConfig, encodeConfig } from '../src/config.js';
 import { toTrailerStreams } from '../src/format.js';
 import { describePlaylist, playlistForLanguage } from '../src/hls.js';
@@ -435,54 +435,87 @@ test('mubi knows the brazilian country only for portuguese from brazil', async (
   assert.equal(brazilian?.lang, 'pt-br');
 });
 
-test('a refresh that returns the same value is marked unchanged', async () => {
+test('a refresh that returns the same value is stored as fresh again', async () => {
   let now = 0;
-  const writes = [];
-  const inner = createMemoryStore();
-  const store = {
-    get: key => inner.get(key),
-    set: (key, value, ttl, options) => {
-      writes.push(options?.unchanged ?? false);
-      return inner.set(key, value, ttl);
-    }
-  };
-  const cached = createCachedLookup(store, { now: () => now });
+  let loads = 0;
+  const cached = createCachedLookup(createMemoryStore(), { now: () => now });
   const policy = { fresh: 10, keep: 1000 };
-  let value = 'a';
-  await cached('k', policy, async () => value);
+  const load = async () => {
+    loads += 1;
+    return 'a';
+  };
+  await cached('k', policy, load);
   now = 20_000;
-  await cached('k', policy, async () => value);
-  now = 40_000;
-  value = 'b';
-  await cached('k', policy, async () => value);
-  assert.deepEqual(writes, [false, true, false]);
+  await cached('k', policy, load);
+  await cached('k', policy, load);
+  assert.equal(loads, 2);
 });
 
-test('the d1 store skips unchanged writes and retries setup after a failure', async () => {
-  const { createD1Store } = await import('../src/cache.js');
-  let failSetup = true;
-  const statements = [];
-  const db = {
-    prepare: sql => ({
-      bind: (...args) => ({
-        run: async () => statements.push([sql, args]),
-        first: async () => null
-      }),
-      run: async () => {
-        if (sql.startsWith('CREATE') && failSetup) throw new Error('limit');
-        statements.push([sql]);
-      }
-    })
+test('a request refreshes one stale source of a title and saves the title once', async () => {
+  let now = 0;
+  const loaded = [];
+  const writes = [];
+  const inner = createMemoryStore();
+  const store = { get: key => inner.get(key), set: (key, ...rest) => (writes.push(key), inner.set(key, ...rest)) };
+  const open = createRecordCache(store, { now: () => now });
+  const request = async () => {
+    const background = [];
+    const record = await open('title', { waitUntil: promise => background.push(promise) });
+    const values = ['a', 'b'].map(name => record.cached(name, { fresh: 10, keep: 1000 }, async () => loaded.push(name) && name));
+    assert.deepEqual(await Promise.all(values), ['a', 'b']);
+    await record.save();
   };
+  await request();
+  assert.deepEqual([loaded.splice(0), writes.splice(0)], [['a', 'b'], ['title']]);
+  now = 20_000;
+  await request();
+  await request();
+  await request();
+  assert.deepEqual([loaded, writes], [['a', 'b'], ['title', 'title']]);
+});
+
+test('entries stored per source are used and moved to the title gradually', async () => {
+  const store = createMemoryStore();
+  await store.set('a', { v: 'old', r: Date.now() + 60_000 }, 60);
+  const load = async () => assert.fail('must not be loaded');
+  for (const [random, moved] of [[0.9, false], [0.1, true]]) {
+    const record = await createRecordCache(store, { random: () => random })('title');
+    assert.equal(await record.cached('a', 60, load), 'old');
+    await record.save();
+    assert.equal(Boolean(await store.get('title')), moved);
+  }
+});
+
+test('the d1 store reads simultaneous keys in one query and creates the table when it is missing', async () => {
+  const { createD1Store } = await import('../src/cache.js');
+  let table = false;
+  const statements = [];
+  const run = async (sql, args) => {
+    statements.push(sql);
+    if (sql.startsWith('CREATE')) table = true;
+    else if (!table) throw new Error('D1_ERROR: no such table: entries: SQLITE_ERROR');
+    return { results: args?.includes('a') ? [{ key: 'a', value: '{"v":1}' }] : [] };
+  };
+  const db = { prepare: sql => ({ run: () => run(sql), bind: (...args) => ({ run: () => run(sql, args), all: () => run(sql, args) }) }) };
   const store = createD1Store(db);
-  await assert.rejects(store.get('k'), /limit/);
-  failSetup = false;
-  assert.equal(await store.get('k'), undefined);
-  await store.set('k', { v: 1 }, 60, { unchanged: true });
-  assert.equal(statements.some(([sql]) => sql.startsWith('INSERT')), false);
-  await store.set('k', { v: 1 }, 60);
-  assert.equal(statements.filter(([sql]) => sql.startsWith('INSERT')).length, 1);
-  assert.match(statements[0][0], /WITHOUT ROWID/);
+  assert.deepEqual(await Promise.all([store.get('a'), store.get('b')]), [{ v: 1 }, undefined]);
+  assert.equal(await store.get('c'), undefined);
+  await store.set('a', { v: 1 }, 60);
+  assert.deepEqual(statements.map(sql => sql.split(' ')[0]), ['SELECT', 'CREATE', 'SELECT', 'SELECT', 'INSERT']);
+  assert.match(statements[1], /WITHOUT ROWID/);
+});
+
+test('a page is read only up to the last marker, or whole when a marker is missing', async () => {
+  const { fetchText } = await import('../src/http.js');
+  const parts = ['<head>zażółć</he', 'ad><script>', 'x</script>', 'rest', 'end'];
+  const page = () => {
+    const chunks = parts.map(part => new TextEncoder().encode(part));
+    return new Response(
+      new ReadableStream({ pull: stream => (chunks.length ? stream.enqueue(chunks.shift()) : stream.close()) }, { highWaterMark: 0 })
+    );
+  };
+  assert.equal(await fetchText(async () => page(), 'https://a.test', { until: ['</head>', '</script>'] }), parts.slice(0, 3).join(''));
+  assert.equal(await fetchText(async () => page(), 'https://a.test', { until: ['</script>', '</head>'] }), parts.join(''));
 });
 
 test('release stage uses tmdb series status and movie age', async () => {

@@ -87,10 +87,14 @@ function createDeadline(ms) {
   return { reached, clear: () => clearTimeout(timer) };
 }
 
+const idsKey = (type, ref) => `ids:v5:${type}:${ref.key}`;
+const releaseKey = (type, ref) => `tmdb-release:v1:${type}:${ref.key}`;
+
 export async function resolveTrailers({ openRecord, waitUntil, ref, type, deadlineMs, ...context }) {
   const deadline = createDeadline(deadlineMs ?? Infinity);
   try {
-    const opened = openRecord(`title:v1:${type}:${ref.key}`, { waitUntil });
+    const separateNames = [idsKey(type, ref), releaseKey(type, ref)];
+    const opened = openRecord(`title:v1:${type}:${ref.key}`, { waitUntil, separateNames });
     const record = await Promise.race([opened, deadline.reached.then(() => null)]);
     if (!record) return { title: null, trailers: [], partial: true, stage: 'new' };
     const result = await resolveWithin(deadline.reached, record, { ...context, ref, type });
@@ -118,11 +122,11 @@ async function resolveWithin(deadline, record, { sources, ref, type, config, ori
   const tmdb = () => (tmdbRequest ??= sources.tmdb({ imdbId: ref.imdbId, tmdbId: ref.tmdbId, type }, languages));
 
   const release = hasTmdb
-    ? record.cached(`tmdb-release:v1:${type}:${ref.key}`, tmdbReleasePolicy, async () => (await tmdb())?.release ?? null).catch(() => null)
+    ? record.cached(releaseKey(type, ref), tmdbReleasePolicy, async () => (await tmdb())?.release ?? null).catch(() => null)
     : Promise.resolve(null);
   const ids = await inTime(
     record
-      .cached(`ids:v5:${type}:${ref.key}`, idsPolicy, async () => {
+      .cached(idsKey(type, ref), idsPolicy, async () => {
         const known = hasTmdb ? await tmdb().catch(() => null) : null;
         return sources.ids(ref, type, known?.wikidataId);
       })

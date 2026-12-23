@@ -505,6 +505,25 @@ test('the d1 store reads simultaneous keys in one query and creates the table wh
   assert.match(statements[1], /WITHOUT ROWID/);
 });
 
+test('rotten tomatoes trailers are the same from a list that was not read to the end', async () => {
+  const { rottenTomatoesTrailers } = await import('../src/providers/rottentomatoes.js');
+  const videos = Array.from({ length: 40 }, (_, index) => ({
+    file: `https://video.fandango.com/${index}.mp4`,
+    title: `Video ${index}`,
+    videoType: ['CLIP', 'TEASER', 'TRAILER'][index % 3],
+    thumbnail: `https://images.test/${index}.jpg`
+  }));
+  const chunks = `<script id="videos" type="application/json">${JSON.stringify(videos)}</script>`.match(/[^]{1,200}/g);
+  const total = chunks.length;
+  const body = new ReadableStream(
+    { pull: stream => (chunks.length ? stream.enqueue(new TextEncoder().encode(chunks.shift())) : stream.close()) },
+    { highWaterMark: 0 }
+  );
+  const trailers = await rottenTomatoesTrailers(async () => new Response(body), { rottenTomatoes: 'tv/long' });
+  assert.deepEqual(trailers.map(trailer => trailer.title), [1, 2, 4, 5, 7, 8].map(index => `Video ${index}`));
+  assert.ok(chunks.length > total / 3);
+});
+
 test('a page is read only up to the last marker, or whole when a marker is missing', async () => {
   const { fetchText } = await import('../src/http.js');
   const parts = ['<head>zażółć</he', 'ad><script>', 'x</script>', 'rest', 'end'];
@@ -514,8 +533,9 @@ test('a page is read only up to the last marker, or whole when a marker is missi
       new ReadableStream({ pull: stream => (chunks.length ? stream.enqueue(chunks.shift()) : stream.close()) }, { highWaterMark: 0 })
     );
   };
-  assert.equal(await fetchText(async () => page(), 'https://a.test', { until: ['</head>', '</script>'] }), parts.slice(0, 3).join(''));
-  assert.equal(await fetchText(async () => page(), 'https://a.test', { until: ['</script>', '</head>'] }), parts.join(''));
+  assert.equal(await fetchText(async () => page(), 'https://a.test', { until: [['</head>', '</script>']] }), parts.slice(0, 3).join(''));
+  assert.equal(await fetchText(async () => page(), 'https://a.test', { until: [['</head>', 'none'], ['</head>']] }), parts.slice(0, 2).join(''));
+  assert.equal(await fetchText(async () => page(), 'https://a.test', { until: [['</script>', '</head>']] }), parts.join(''));
 });
 
 test('release stage uses tmdb series status and movie age', async () => {

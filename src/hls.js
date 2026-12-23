@@ -50,6 +50,7 @@ export function describePlaylist(playlist) {
   let height = 0;
   for (const line of all) {
     if (line.startsWith('#EXT-X-MEDIA:')) {
+      if (!line.includes('TYPE=AUDIO')) continue;
       const attributes = parseAttributes(line);
       if (attribute(attributes, 'TYPE') === 'AUDIO') {
         const language = baseLanguage(attribute(attributes, 'LANGUAGE'));

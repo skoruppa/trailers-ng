@@ -167,8 +167,9 @@ const ADOPTED_KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 export function createRecordCache(store, { now = () => Date.now(), random = Math.random } = {}) {
   const pending = new Map();
 
-  return async function openRecord(key, { waitUntil } = {}) {
+  return async function openRecord(key, { waitUntil, separateNames = [] } = {}) {
     const running = new Set();
+    const separateRows = new Map(separateNames.map(name => [name, store.get(name).catch(() => undefined)]));
     let entries = {};
     let readable = true;
     try {
@@ -189,7 +190,7 @@ export function createRecordCache(store, { now = () => Date.now(), random = Math
     }
 
     async function adopt(name) {
-      const entry = await store.get(name).catch(() => undefined);
+      const entry = await (separateRows.get(name) ?? store.get(name).catch(() => undefined));
       if (entry && typeof entry === 'object' && 'v' in entry) {
         adopted = true;
         if (migrate) changed = true;

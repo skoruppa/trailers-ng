@@ -85,7 +85,7 @@ export async function filmwebTrailers(fetcher, { filmweb, originalLanguage }) {
     videos.map(async video => {
       const html = await fetchText(fetcher, `${ORIGIN}/video/trailer/x-${video.id}`, {
         headers: HEADERS,
-        until: ['itemprop="contentUrl"', 'data-video-name=', '>']
+        until: [['itemprop="contentUrl"', 'data-video-name=', '>']]
       });
       const page = parseFilmwebVideoPage(html);
       if (!page) return null;

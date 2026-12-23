@@ -3,12 +3,18 @@ import { nominalHeight } from '../hls.js';
 
 const KINDS = { TRAILER: 'trailer', TEASER: 'teaser' };
 const MAX_VIDEOS = 6;
+const LIST_START = 'id="videos"';
+const NEXT_VIDEO = '},{"file":';
 
 export function parseVideoList(html) {
-  const match = html?.match(/<script\s+id="videos"[^>]*>([\s\S]*?)<\/script>/i);
+  const match = html?.match(/<script\s+id="videos"[^>]*>/i);
   if (!match) return [];
+  const start = match.index + match[0].length;
+  const end = html.indexOf('</script>', start);
+  const list = end === -1 ? `${html.slice(start, html.lastIndexOf(NEXT_VIDEO))}}]` : html.slice(start, end);
+  if (!/"videoType"\s*:\s*"(?:TRAILER|TEASER)"/.test(list)) return [];
   try {
-    const videos = JSON.parse(match[1]);
+    const videos = JSON.parse(list);
     return Array.isArray(videos) ? videos : [];
   } catch {
     return [];
@@ -50,7 +56,10 @@ export async function rottenTomatoesTrailers(fetcher, { rottenTomatoes }) {
   const html = await fetchText(fetcher, `https://www.rottentomatoes.com/${rottenTomatoes}/videos`, {
     headers: { 'User-Agent': BROWSER_USER_AGENT },
     strict: true,
-    until: ['id="videos"', '</script>']
+    until: [
+      [LIST_START, '</script>'],
+      [LIST_START, ...Array(MAX_VIDEOS).fill('"videoType":"TRAILER"'), NEXT_VIDEO]
+    ]
   });
   const videos = parseVideoList(html)
     .filter(video => KINDS[video?.videoType])

@@ -13,26 +13,34 @@ function retryDelay(response) {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : MAX_RETRY_WAIT_MS;
 }
 
-async function readUntil(body, markers) {
-  const reader = body.getReader();
-  const decoder = new TextDecoder();
-  const parts = [];
+function followMarkers(markers) {
   let found = 0;
   let unread = '';
+  return part => {
+    unread += part;
+    for (let index; found < markers.length && (index = unread.indexOf(markers[found])) !== -1; found += 1) {
+      unread = unread.slice(index + markers[found].length);
+    }
+    if (found === markers.length) return true;
+    unread = unread.slice(-markers[found].length);
+    return false;
+  };
+}
+
+async function readUntil(body, sequences) {
+  const reader = body.getReader();
+  const decoder = new TextDecoder();
+  const endings = sequences.map(followMarkers);
+  const parts = [];
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return parts.join('') + decoder.decode();
     const part = decoder.decode(value, { stream: true });
     parts.push(part);
-    unread += part;
-    for (let index; found < markers.length && (index = unread.indexOf(markers[found])) !== -1; found += 1) {
-      unread = unread.slice(index + markers[found].length);
-    }
-    if (found === markers.length) {
+    if (endings.some(reached => reached(part))) {
       await reader.cancel().catch(() => {});
       return parts.join('');
     }
-    unread = unread.slice(-markers[found].length);
   }
 }
 

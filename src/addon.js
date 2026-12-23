@@ -8,14 +8,14 @@ import { appleCacheKey, resolveTrailers, sourcePolicy } from './resolve.js';
 import { ID_PREFIXES, parseMediaId } from './ids.js';
 import { createSources } from './sources.js';
 
-export const VERSION = '0.4.2';
+export const VERSION = '0.4.3';
 
 export const TYPES = ['movie', 'series'];
 const PARTIAL_CACHE_CONTROL = 'public, max-age=300';
 const STAGE_CACHE_CONTROL = {
-  new: 'public, max-age=21600, stale-while-revalidate=86400',
-  released: 'public, max-age=604800, stale-while-revalidate=1209600',
-  old: 'public, max-age=1209600, stale-while-revalidate=2592000'
+  new: 'public, max-age=172800, stale-while-revalidate=86400',
+  released: 'public, max-age=2592000, stale-while-revalidate=2592000',
+  old: 'public, max-age=2592000, stale-while-revalidate=2592000'
 };
 const RESERVED = new Set(['manifest.json', 'meta', 'configure', 'hls', 'health']);
 const APPLE_ID = /^umc\.cmc\.[a-z0-9]+$/i;

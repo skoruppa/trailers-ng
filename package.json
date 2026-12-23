@@ -1,6 +1,6 @@
 {
   "name": "trailers-ng",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Stremio, Nuvio and Fusion addon with direct trailer streams",
   "license": "MIT",
   "type": "module",

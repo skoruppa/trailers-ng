@@ -508,6 +508,18 @@ test('only the needed labels and claims are read from a wikidata entity', async 
   assert.equal(pickEntity('{"entities":{}}'), null);
 });
 
+test('a title known by its TMDB id is found by the TMDB id claim of its wikidata entity', async () => {
+  const { lookupIds } = await import('../src/providers/wikidata.js');
+  const claim = value => [{ mainsnak: { snaktype: 'value', datavalue: { value } }, type: 'statement', rank: 'normal' }];
+  for (const [type, property] of [['movie', 'P4947'], ['series', 'P4983']]) {
+    const entity = { labels: {}, descriptions: {}, aliases: {}, claims: { P345: claim('tt0000001'), [property]: claim('155') }, sitelinks: {} };
+    const fetcher = async () => Response.json({ entities: { Q1: entity } });
+    const byTmdb = await lookupIds(fetcher, { key: 'tmdb:155', property, value: '155', tmdbId: '155' }, type, 'Q1');
+    assert.equal(byTmdb?.imdbId, 'tt0000001');
+    assert.equal((await lookupIds(fetcher, 'tt0000001', type, 'Q1')).tmdbId, '155');
+  }
+});
+
 test('long lists of pages are read in parts of three in the original order', async () => {
   const { createSources } = await import('../src/sources.js');
   const parts = [];

@@ -9,7 +9,7 @@ const HEADERS = { 'User-Agent': 'trailers-ng/0.1 (self-hosted Stremio trailer ad
 const ENTITY_ID = /^Q[1-9]\d*$/;
 const APPLE_ID = /^umc\.cmc\.[a-z0-9]+$/i;
 const NUMERIC_ID = /^\d+$/;
-const PROPERTIES = ['P218', 'P345', 'P364', 'P577', 'P1258', 'P1265', 'P5032', 'P7299', 'P9586', 'P9751'];
+const PROPERTIES = ['P218', 'P345', 'P364', 'P577', 'P1258', 'P1265', 'P4947', 'P4983', 'P5032', 'P7299', 'P9586', 'P9751'];
 const NEXT_PROPERTY = /\],"P\d+":\[\{"mainsnak":\{/g;
 const schedule = createLimiter({ intervalMs: 250, maxWaitMs: 4000 });
 

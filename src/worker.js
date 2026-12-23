@@ -1,6 +1,7 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { createAddon, TYPES } from './addon.js';
 import { createCacheApiStore, createCachedLookup, createD1Store } from './cache.js';
+import { LANGUAGES } from './config.js';
 import { parseMediaId } from './ids.js';
 import { clearTitle } from './resolve.js';
 import { createSources } from './sources.js';
@@ -41,6 +42,11 @@ function mayPurge(request, token) {
 
 async function purge(url, env, ctx) {
   const id = url.searchParams.get('id');
+  const language = url.searchParams.get('lang');
+  if (id === null && language !== null) {
+    if (!Object.hasOwn(LANGUAGES, language)) return Response.json({ success: false, errors: [{ message: 'Invalid lang' }] }, { status: 400 });
+    return Response.json(await ctx.cache.purge({ pathPrefixes: ['/', '+', '%2B'].map(end => `/${language}${end}`) }));
+  }
   if (id === null) return Response.json(await ctx.cache.purge({ purgeEverything: true }));
   const ref = parseMediaId(id);
   if (!ref) return Response.json({ success: false, errors: [{ message: 'Invalid id' }] }, { status: 400 });

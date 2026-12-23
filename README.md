@@ -23,7 +23,7 @@ It is meant to be used as a trailer source for a metadata addon such as AIOMetad
 | Rotten Tomatoes (Fandango) | English | Titles, descriptions, thumbnails, durations |
 | Apple TV | Depends on the title | Uses the storefront of the chosen language: Portuguese (Portugal) uses the PT store, Portuguese (Brazil) the BR one. Some trailers carry many dubbed audio tracks; the addon serves a playlist with only the chosen language. HDR10 and Dolby Vision variants are left out |
 | Filmweb | Polish | Polish trailers |
-| MUBI | Depends on the country | One trailer per country version, for example French or German; kept only when the file is in the requested language. Portuguese (Brazil) gets the Brazilian trailers |
+| MUBI | Depends on the country | One trailer per country version, for example French or German; kept only when the file is in the requested language. Portuguese (Brazil) gets the Brazilian trailers. Not used for Polish, Czech, Hungarian and Portuguese (Portugal), where it has none |
 | AlloCiné, Filmstarts, SensaCine, AdoroCinema, Beyazperde | French, German, Spanish, Brazilian Portuguese, Turkish | The Webedia sites share one id. Dubbed and subtitled versions count as the site's language, original versions as the film's original language. Movies only |
 
 There are two Portuguese languages: `pt` is Portuguese (Portugal) and `pt-br` is Portuguese (Brazil). `pt-br` gets the AdoroCinema trailers, the Brazilian MUBI trailers and the Brazilian Apple TV store, while `pt` gets the Portuguese Apple TV store and the Portuguese (pt-PT) YouTube trailers from TMDB.
@@ -116,7 +116,7 @@ The free Workers plan is enough. You need a Cloudflare account and Node.js 22.13
 
 To use your own domain, add it in the Cloudflare dashboard under Workers, trailers-ng, Settings, Domains and Routes.
 
-Workers Cache is enabled in `wrangler.toml`, so Cloudflare answers repeated requests from its cache without running the Worker. How long a meta response stays fresh depends on the title: 6 hours for new titles, a week for released ones and two weeks for old movies and ended series, and it is served stale for a while longer (a day, two weeks and a month) while it refreshes. A response is ready within 5.5 seconds, below the 6 second timeout AIOMetadata uses for trailer addons; sources that take longer finish in the background and are stored for the next request, and such a response, or one that missed a source because of an error, is cached for 5 minutes only. AIOMetadata also caches trailer addon results for a day per title.
+Workers Cache is enabled in `wrangler.toml`, so Cloudflare answers repeated requests from its cache without running the Worker. How long a meta response stays fresh depends on the title: 6 hours for new titles, a week for released ones and two weeks for old movies and ended series, and it is served stale for a while longer (a day, two weeks and a month) while it refreshes. A response is ready within 5.5 seconds, below the 6 second timeout AIOMetadata uses for trailer addons; sources that take longer finish in the background and are stored for the next request, and such a response, or one that missed a source because of an error, is cached for 5 minutes only. Results of a source are stored only when all of its pages could be read. AIOMetadata also caches trailer addon results for a day per title.
 
 The Worker is built to fit the Workers Free plan, which allows 10 ms of CPU time per invocation and 100,000 D1 row writes per day. Every source runs in its own invocation of the Worker, sources that read many pages are split further, everything known about a title is kept in one D1 row, English sources are asked only when the preferred language has no trailer, and a request refreshes at most one outdated source in the background.
 
@@ -154,7 +154,13 @@ You can clear a single title, for example when a new trailer came out or a wrong
 
    This removes the responses for that title in every configuration, together with its stored source results, so the next request asks all sources again. The IMDb and TMDB ids of the same title are cleared together when both are known; `cleared` in the answer lists them.
 
-3. Or clear everything:
+3. Or clear the responses of one preferred language, for example after an update that changes a source of that language:
+
+   ```sh
+   curl -X POST -H "Authorization: Bearer <your token>" "https://<your address>/purge?lang=es"
+   ```
+
+4. Or clear everything:
 
    ```sh
    curl -X POST -H "Authorization: Bearer <your token>" "https://<your address>/purge"

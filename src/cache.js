@@ -54,6 +54,9 @@ function batchReads(load) {
 const CREATE_TABLE =
   'CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL) WITHOUT ROWID';
 
+const SWEEP_KEY = 'sweep:v1';
+const SWEEP_KEEP_SECONDS = 365 * 24 * 60 * 60;
+
 export function createD1Store(db) {
   async function withTable(query) {
     try {
@@ -73,21 +76,31 @@ export function createD1Store(db) {
     );
     return new Map(results.map(row => [row.key, row.value]));
   });
-  return {
-    async get(key) {
-      const value = await read(key);
-      return value === undefined ? undefined : JSON.parse(value);
-    },
-    async set(key, value, ttlSeconds) {
-      const text = JSON.stringify(value);
-      await withTable(() =>
-        db
-          .prepare('INSERT OR REPLACE INTO entries (key, value, expires_at) VALUES (?, ?, ?)')
-          .bind(key, text, Date.now() + ttlSeconds * 1000)
-          .run()
-      );
+  async function get(key) {
+    const value = await read(key);
+    return value === undefined ? undefined : JSON.parse(value);
+  }
+  async function set(key, value, ttlSeconds) {
+    const text = JSON.stringify(value);
+    await withTable(() =>
+      db
+        .prepare('INSERT OR REPLACE INTO entries (key, value, expires_at) VALUES (?, ?, ?)')
+        .bind(key, text, Date.now() + ttlSeconds * 1000)
+        .run()
+    );
+  }
+  async function removeExpired(limit) {
+    const from = (await get(SWEEP_KEY)) ?? '';
+    const { last } = await db
+      .prepare('SELECT MAX(key) AS last FROM (SELECT key FROM entries WHERE key > ? ORDER BY key LIMIT ?)')
+      .bind(from, limit)
+      .first();
+    if (last) {
+      await db.prepare('DELETE FROM entries WHERE key > ? AND key <= ? AND expires_at <= ?').bind(from, last, Date.now()).run();
     }
-  };
+    await set(SWEEP_KEY, last ?? '', SWEEP_KEEP_SECONDS);
+  }
+  return { get, set, removeExpired };
 }
 
 export function createLayeredStore(stores) {

@@ -6,6 +6,8 @@ import { parseMediaId } from './ids.js';
 import { clearTitle } from './resolve.js';
 import { createSources } from './sources.js';
 
+const ROWS_CHECKED_DAILY = 20000;
+
 let store;
 let cached;
 let handle;
@@ -63,5 +65,9 @@ export default {
     }
     handle ??= createAddon(settings(env));
     return handle(request, { waitUntil: promise => ctx.waitUntil(promise), sources: separateSources(ctx.exports.Sources) });
+  },
+
+  async scheduled(event, env) {
+    await settings(env).store.removeExpired?.(ROWS_CHECKED_DAILY);
   }
 };

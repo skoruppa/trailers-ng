@@ -684,3 +684,28 @@ test('playlist rewrite keeps only sdr variants', () => {
   assert.doesNotMatch(rewritten, /dvh1|dv\.m3u8|hdr10\.m3u8/);
   assert.match(rewritten, /sdr\.m3u8/);
 });
+
+test('expired rows are removed from d1 part by part, starting over at the end', async () => {
+  const { DatabaseSync } = await import('node:sqlite');
+  const { createD1Store } = await import('../src/cache.js');
+  const sqlite = new DatabaseSync(':memory:');
+  const prepare = (sql, params = []) => ({
+    bind: (...values) => prepare(sql, values),
+    all: async () => ({ results: sqlite.prepare(sql).all(...params) }),
+    first: async () => sqlite.prepare(sql).get(...params) ?? null,
+    run: async () => sqlite.prepare(sql).run(...params)
+  });
+  const store = createD1Store({ prepare });
+  for (const [key, ttl] of [['a', -1], ['b', 60], ['c', -1], ['d', -1], ['t', 60], ['z', -1]]) await store.set(key, key, ttl);
+  const keys = () => sqlite.prepare("SELECT key FROM entries WHERE key <> 'sweep:v1' ORDER BY key").all().map(row => row.key).join('');
+  await store.removeExpired(3);
+  assert.equal(keys(), 'bdtz');
+  await store.removeExpired(2);
+  assert.equal(keys(), 'btz');
+  await store.removeExpired(3);
+  assert.equal(keys(), 'bt');
+  await store.set('a', 'a', -1);
+  await store.removeExpired(3);
+  await store.removeExpired(3);
+  assert.equal(keys(), 'bt');
+});

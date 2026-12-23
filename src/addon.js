@@ -8,7 +8,7 @@ import { appleCacheKey, resolveTrailers, sourcePolicy } from './resolve.js';
 import { ID_PREFIXES, parseMediaId } from './ids.js';
 import { createSources } from './sources.js';
 
-export const VERSION = '0.4.1';
+export const VERSION = '0.4.2';
 
 export const TYPES = ['movie', 'series'];
 const PARTIAL_CACHE_CONTROL = 'public, max-age=300';

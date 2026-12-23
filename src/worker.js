@@ -4,8 +4,8 @@ import { createCacheApiStore, createCachedLookup, createD1Store } from './cache.
 import { createSources } from './sources.js';
 
 let store;
+let cached;
 let handle;
-let sources;
 
 function settings(env) {
   store ??= env.CACHE_DB ? createD1Store(env.CACHE_DB) : createCacheApiStore(caches.default);
@@ -14,10 +14,14 @@ function settings(env) {
 
 export class Sources extends WorkerEntrypoint {
   load(name, args) {
-    if (!sources) {
-      const { store, ...keys } = settings(this.env);
-      sources = createSources({ fetcher: (...request) => fetch(...request), cached: createCachedLookup(store), ...keys });
-    }
+    const { store, ...keys } = settings(this.env);
+    cached ??= createCachedLookup(store);
+    const sources = createSources({
+      fetcher: (...request) => fetch(...request),
+      cached,
+      runPart: (part, items) => this.ctx.exports.Sources.load(part, [items]),
+      ...keys
+    });
     return sources[name](...args);
   }
 }
@@ -26,8 +30,19 @@ function separateSources(entrypoint) {
   return new Proxy({}, { get: (_, name) => async (...args) => entrypoint.load(name, args) });
 }
 
+function mayPurge(request, token) {
+  const encode = value => new TextEncoder().encode(value);
+  const given = encode(request.headers.get('Authorization') ?? '');
+  const expected = encode(`Bearer ${token}`);
+  return Boolean(token) && given.length === expected.length && crypto.subtle.timingSafeEqual(given, expected);
+}
+
 export default {
-  fetch(request, env, ctx) {
+  async fetch(request, env, ctx) {
+    if (request.method === 'POST' && new URL(request.url).pathname === '/purge') {
+      if (!mayPurge(request, env.PURGE_TOKEN)) return new Response('Forbidden', { status: 403 });
+      return Response.json(await ctx.cache.purge({ purgeEverything: true }));
+    }
     handle ??= createAddon(settings(env));
     return handle(request, { waitUntil: promise => ctx.waitUntil(promise), sources: separateSources(ctx.exports.Sources) });
   }

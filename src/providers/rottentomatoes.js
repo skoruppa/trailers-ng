@@ -51,7 +51,15 @@ function cleanTitle(title) {
   return typeof title === 'string' ? title.trim() : '';
 }
 
-export async function rottenTomatoesTrailers(fetcher, { rottenTomatoes }) {
+export function rottenTomatoesFiles(fetcher, files) {
+  return Promise.all(files.map(file => resolveFile(fetcher, file)));
+}
+
+export async function rottenTomatoesTrailers(
+  fetcher,
+  { rottenTomatoes },
+  readFiles = files => rottenTomatoesFiles(fetcher, files)
+) {
   if (!rottenTomatoes) return [];
   const html = await fetchText(fetcher, `https://www.rottentomatoes.com/${rottenTomatoes}/videos`, {
     headers: { 'User-Agent': BROWSER_USER_AGENT },
@@ -65,24 +73,23 @@ export async function rottenTomatoesTrailers(fetcher, { rottenTomatoes }) {
     .filter(video => KINDS[video?.videoType])
     .slice(0, MAX_VIDEOS);
 
-  const trailers = await Promise.all(
-    videos.map(async video => {
-      const file = await resolveFile(fetcher, video.file);
-      if (!file) return null;
-      const duration = Number(video.durationInSeconds);
-      const description = cleanTitle(video.description);
-      return {
-        source: 'rottentomatoes',
-        url: file.url,
-        title: cleanTitle(video.title) || 'Trailer',
-        description: description || null,
-        thumbnail: httpsUrl(video.image) ?? httpsUrl(video.thumbnail),
-        durationSec: Number.isFinite(duration) && duration > 0 ? Math.round(duration) : null,
-        height: file.height,
-        lang: 'en',
-        kind: KINDS[video.videoType]
-      };
-    })
-  );
+  const files = await readFiles(videos.map(video => video.file));
+  const trailers = videos.map((video, index) => {
+    const file = files[index];
+    if (!file) return null;
+    const duration = Number(video.durationInSeconds);
+    const description = cleanTitle(video.description);
+    return {
+      source: 'rottentomatoes',
+      url: file.url,
+      title: cleanTitle(video.title) || 'Trailer',
+      description: description || null,
+      thumbnail: httpsUrl(video.image) ?? httpsUrl(video.thumbnail),
+      durationSec: Number.isFinite(duration) && duration > 0 ? Math.round(duration) : null,
+      height: file.height,
+      lang: 'en',
+      kind: KINDS[video.videoType]
+    };
+  });
   return trailers.filter(Boolean);
 }

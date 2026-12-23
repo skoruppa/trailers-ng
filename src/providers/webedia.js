@@ -2,6 +2,7 @@ import { BROWSER_USER_AGENT, decodeHtml, fetchText, httpsUrl } from '../http.js'
 import { createLimiter, limitFetcher } from '../limiter.js';
 
 const MAX_VIDEOS = 6;
+const HEADERS = { 'User-Agent': BROWSER_USER_AGENT };
 const TRAILER_NAME = /bande-annonce|teaser|trailer|tr[aá]i?l?er|fragman/i;
 const TEASER_NAME = /teaser/i;
 
@@ -53,7 +54,7 @@ export const WEBEDIA_SITES = {
   }
 };
 
-const schedule = createLimiter({ concurrency: 2, intervalMs: 200, maxWaitMs: 4000 });
+const schedule = createLimiter({ intervalMs: 200, maxWaitMs: 4000 });
 
 export function versionLanguage(site, name, language, originalLanguage) {
   if (site.local.test(name)) return language;
@@ -105,17 +106,26 @@ export function parseVideoObject(html) {
   return null;
 }
 
-export async function webediaTrailers(fetcher, { allocine, originalLanguage }, language) {
+export function webediaVideos(fetcher, urls) {
+  fetcher = limitFetcher(fetcher, schedule);
+  return Promise.all(urls.map(async url => parseVideoObject(await fetchText(fetcher, url, { headers: HEADERS }))));
+}
+
+export async function webediaTrailers(
+  fetcher,
+  { allocine, originalLanguage },
+  language,
+  readVideos = urls => webediaVideos(fetcher, urls)
+) {
   const site = WEBEDIA_SITES[language];
   if (!site || !allocine) return [];
-  fetcher = limitFetcher(fetcher, schedule);
-  const headers = { 'User-Agent': BROWSER_USER_AGENT };
-  const listing = await fetchText(fetcher, `${site.origin}${site.list(allocine)}`, { headers, strict: true });
+  const listing = await fetchText(limitFetcher(fetcher, schedule), `${site.origin}${site.list(allocine)}`, {
+    headers: HEADERS,
+    strict: true
+  });
   const links = parseVideoLinks(listing, site, allocine).slice(0, MAX_VIDEOS * 2);
 
-  const videos = await Promise.all(
-    links.map(async path => parseVideoObject(await fetchText(fetcher, `${site.origin}${path}`, { headers })))
-  );
+  const videos = await readVideos(links.map(path => `${site.origin}${path}`));
   return videos
     .filter(video => video && TRAILER_NAME.test(video.name))
     .map(video => ({ ...video, lang: versionLanguage(site, video.name, language, originalLanguage) }))

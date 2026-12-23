@@ -12,7 +12,7 @@ export function isPolishVersion(name) {
 }
 const FOREIGN_VERSION = /\b(francuski|niemiecki|angielski|hiszpa[nń]ski|w[lł]oski|japo[nń]ski|korea[nń]ski|rosyjski|chi[nń]ski|czeski|szwedzki|du[nń]ski|norweski|ukrai[nń]ski|portugalski|turecki|w[eę]gierski|holenderski|fi[nń]ski)\b/i;
 const MAX_SEARCH_CANDIDATES = 5;
-const schedule = createLimiter({ concurrency: 2, intervalMs: 200, maxWaitMs: 4000 });
+const schedule = createLimiter({ intervalMs: 200, maxWaitMs: 4000 });
 
 export function parseFilmwebVideoPage(html) {
   if (typeof html !== 'string') return null;
@@ -77,33 +77,41 @@ async function listVideos(fetcher, filmweb) {
     .map(video => ({ id: video.id, kind: 'trailer', name: null, thumbnail: thumbnailUrl(video.thumbnail) }));
 }
 
-export async function filmwebTrailers(fetcher, { filmweb, originalLanguage }) {
-  if (!filmweb) return [];
+export function filmwebVideos(fetcher, ids) {
   fetcher = limitFetcher(fetcher, schedule);
-  const videos = await listVideos(fetcher, filmweb);
-  const trailers = await Promise.all(
-    videos.map(async video => {
-      const html = await fetchText(fetcher, `${ORIGIN}/video/trailer/x-${video.id}`, {
-        headers: HEADERS,
-        until: [['itemprop="contentUrl"', 'data-video-name=', '>']]
-      });
-      const page = parseFilmwebVideoPage(html);
-      if (!page) return null;
-      const title = page.name || video.name || 'Zwiastun';
-      const lang = isPolishVersion(title) || isPolishVersion(video.name) ? 'pl' : originalLanguage;
-      if (!lang) return null;
-      return {
-        source: 'filmweb',
-        url: page.url,
-        title,
-        thumbnail: page.thumbnail ?? video.thumbnail ?? null,
-        durationSec: null,
-        height: page.height,
-        lang,
-        kind: video.kind
-      };
-    })
+  return Promise.all(
+    ids.map(async id =>
+      parseFilmwebVideoPage(
+        await fetchText(fetcher, `${ORIGIN}/video/trailer/x-${id}`, {
+          headers: HEADERS,
+          until: [['itemprop="contentUrl"', 'data-video-name=', '>']]
+        })
+      )
+    )
   );
+}
+
+export async function filmwebTrailers(fetcher, { filmweb, originalLanguage }, readVideos = ids => filmwebVideos(fetcher, ids)) {
+  if (!filmweb) return [];
+  const videos = await listVideos(limitFetcher(fetcher, schedule), filmweb);
+  const pages = await readVideos(videos.map(video => video.id));
+  const trailers = videos.map((video, index) => {
+    const page = pages[index];
+    if (!page) return null;
+    const title = page.name || video.name || 'Zwiastun';
+    const lang = isPolishVersion(title) || isPolishVersion(video.name) ? 'pl' : originalLanguage;
+    if (!lang) return null;
+    return {
+      source: 'filmweb',
+      url: page.url,
+      title,
+      thumbnail: page.thumbnail ?? video.thumbnail ?? null,
+      durationSec: null,
+      height: page.height,
+      lang,
+      kind: video.kind
+    };
+  });
   return trailers.filter(Boolean);
 }
 

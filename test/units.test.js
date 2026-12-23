@@ -133,31 +133,14 @@ test('cached lookup serves stale values while refreshing in the background', asy
   assert.equal(await cached('k', policy, load), 2);
 });
 
-test('limiter runs at most the allowed number of tasks at once and spaces their starts', async () => {
+test('limiter spaces the starts of tasks and rejects the ones that would wait too long', async () => {
   const { createLimiter } = await import('../src/limiter.js');
-  const schedule = createLimiter({ concurrency: 2, intervalMs: 20, maxWaitMs: 5000 });
-  let running = 0;
-  let peak = 0;
+  const schedule = createLimiter({ intervalMs: 20, maxWaitMs: 50 });
   const starts = [];
-  const task = () => async () => {
-    starts.push(Date.now());
-    running += 1;
-    peak = Math.max(peak, running);
-    await new Promise(resolve => setTimeout(resolve, 30));
-    running -= 1;
-  };
-  await Promise.all(Array.from({ length: 6 }, () => schedule(task())));
-  assert.equal(peak, 2);
+  const results = await Promise.allSettled(Array.from({ length: 5 }, () => schedule(async () => starts.push(Date.now()))));
+  assert.deepEqual(results.map(result => result.status), ['fulfilled', 'fulfilled', 'fulfilled', 'rejected', 'rejected']);
+  assert.match(results[3].reason.message, /queue wait exceeded/);
   for (let index = 1; index < starts.length; index += 1) assert.ok(starts[index] - starts[index - 1] >= 15);
-});
-
-test('limiter rejects tasks that waited too long in the queue', async () => {
-  const { createLimiter } = await import('../src/limiter.js');
-  const schedule = createLimiter({ concurrency: 1, intervalMs: 0, maxWaitMs: 20 });
-  const slow = schedule(() => new Promise(resolve => setTimeout(resolve, 60)));
-  const late = schedule(async () => 'ran');
-  await assert.rejects(late, /queue wait exceeded/);
-  await slow;
 });
 
 test('resolved ids are kept for a year when complete and refreshed monthly when partial', async () => {
@@ -503,6 +486,43 @@ test('the d1 store reads simultaneous keys in one query and creates the table wh
   await store.set('a', { v: 1 }, 60);
   assert.deepEqual(statements.map(sql => sql.split(' ')[0]), ['SELECT', 'CREATE', 'SELECT', 'SELECT', 'INSERT']);
   assert.match(statements[1], /WITHOUT ROWID/);
+});
+
+test('only the needed labels and claims are read from a wikidata entity', async () => {
+  const { pickEntity } = await import('../src/providers/wikidata.js');
+  const snak = value => ({ snaktype: 'value', datavalue: { value } });
+  const claim = (value, extra) => [{ mainsnak: snak(value), type: 'statement', ...extra, rank: 'normal' }];
+  const entity = {
+    labels: { en: { language: 'en', value: 'A "quoted" },"descriptions": title' } },
+    descriptions: {},
+    aliases: {},
+    claims: {
+      P31: claim('film', { qualifiers: { P345: [snak('tt9999999')], P5032: [snak('1')] } }),
+      P345: claim('tt0000001', { references: [{ snaks: { P345: [snak('tt8888888')] } }] }),
+      P5032: claim('77')
+    },
+    sitelinks: {}
+  };
+  const { P345, P5032 } = entity.claims;
+  assert.deepEqual(pickEntity(JSON.stringify({ entities: { Q1: entity } })), { labels: entity.labels, claims: { P345, P5032 } });
+  assert.equal(pickEntity('{"entities":{}}'), null);
+});
+
+test('long lists of pages are read in parts of three in the original order', async () => {
+  const { createSources } = await import('../src/sources.js');
+  const parts = [];
+  const page = index => `<a href="/video/Zwiastun/nr+${index}+polski-${index}"></a>`;
+  const fetcher = async url =>
+    new Response(
+      /\/video\/trailer\/x-/.test(url)
+        ? `<i itemprop="contentUrl" content="https://fwcdn.pl/${url.split('-').pop()}.mp4"></i><i data-video-name="polski"></i>`
+        : [1, 2, 3, 4, 5].map(page).join('')
+    );
+  const whole = createSources({ fetcher });
+  const split = createSources({ fetcher, runPart: (name, items) => (parts.push(items), whole[name](items)) });
+  const film = { filmweb: '1', originalLanguage: 'en' };
+  assert.deepEqual(await split.filmweb(film), await whole.filmweb(film));
+  assert.deepEqual(parts.map(items => items.length), [3, 2]);
 });
 
 test('rotten tomatoes trailers are the same from a list that was not read to the end', async () => {

@@ -9,7 +9,9 @@ const HEADERS = { 'User-Agent': 'trailers-ng/0.1 (self-hosted Stremio trailer ad
 const ENTITY_ID = /^Q[1-9]\d*$/;
 const APPLE_ID = /^umc\.cmc\.[a-z0-9]+$/i;
 const NUMERIC_ID = /^\d+$/;
-const schedule = createLimiter({ concurrency: 2, intervalMs: 250, maxWaitMs: 4000 });
+const PROPERTIES = ['P218', 'P345', 'P364', 'P577', 'P1258', 'P1265', 'P5032', 'P7299', 'P9586', 'P9751'];
+const NEXT_PROPERTY = /\],"P\d+":\[\{"mainsnak":\{/g;
+const schedule = createLimiter({ intervalMs: 250, maxWaitMs: 4000 });
 
 const LANGUAGE_CODES = {
   Q1860: 'en', Q809: 'pl', Q150: 'fr', Q188: 'de', Q1321: 'es', Q652: 'it', Q5146: 'pt-br', Q750553: 'pt-br',
@@ -32,10 +34,29 @@ function firstString(entity, property, pattern) {
   return claimValues(entity, property).find(value => typeof value === 'string' && (!pattern || pattern.test(value)));
 }
 
-async function entityData(fetcher, id) {
-  const data = await fetchJson(fetcher, `${ENTITY_DATA}/${id}.json`, { headers: HEADERS, strict: true });
-  const entities = data?.entities ?? {};
-  return entities[id] ?? Object.values(entities)[0] ?? null;
+export function pickEntity(text) {
+  const labels = text.indexOf('"labels":{');
+  const labelsEnd = text.indexOf('},"descriptions":', labels);
+  const claims = text.indexOf('"claims":{"P');
+  const claimsEnd = text.indexOf('},"sitelinks":', claims);
+  if (labels === -1 || labelsEnd < labels || claims < labelsEnd || claimsEnd < claims) return null;
+  const parts = [];
+  for (const property of PROPERTIES) {
+    const start = text.indexOf(`"${property}":[{"mainsnak":{`, claims);
+    if (start === -1 || start > claimsEnd) continue;
+    NEXT_PROPERTY.lastIndex = start;
+    const next = NEXT_PROPERTY.exec(text);
+    parts.push(text.slice(start, next && next.index < claimsEnd ? next.index + 1 : claimsEnd));
+  }
+  return JSON.parse(`{${text.slice(labels, labelsEnd)}},"claims":{${parts.join(',')}}}`);
+}
+
+function parseEntity(text) {
+  return pickEntity(text) ?? Object.values(JSON.parse(text)?.entities ?? {})[0] ?? null;
+}
+
+function entityData(fetcher, id) {
+  return fetchJson(fetcher, `${ENTITY_DATA}/${id}.json`, { headers: HEADERS, strict: true, parse: parseEntity });
 }
 
 async function entityIdFromHub(fetcher, { property, value }) {

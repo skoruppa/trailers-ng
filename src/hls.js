@@ -38,10 +38,22 @@ function lines(playlist) {
   return typeof playlist === 'string' ? playlist.trim().split(/\r?\n/) : [];
 }
 
-function isSdrVariant(attributes) {
-  const range = attribute(attributes, 'VIDEO-RANGE') ?? 'SDR';
-  return range === 'SDR' && !/\b(?:dvh1|dvhe|dva1|dvav)\./.test(attribute(attributes, 'CODECS') ?? '');
+function isSdr(range, codecs) {
+  return (range ?? 'SDR') === 'SDR' && !/\b(?:dvh1|dvhe|dva1|dvav)\./.test(codecs ?? '');
 }
+
+const reader = name => {
+  const pattern = new RegExp(`[:,]${name}=(?:"([^"]*)"|([^,]*))`);
+  return line => {
+    const match = pattern.exec(line);
+    return match ? (match[1] ?? match[2]) : undefined;
+  };
+};
+const readType = reader('TYPE');
+const readLanguage = reader('LANGUAGE');
+const readRange = reader('VIDEO-RANGE');
+const readCodecs = reader('CODECS');
+const readResolution = reader('RESOLUTION');
 
 export function describePlaylist(playlist) {
   const all = lines(playlist);
@@ -50,16 +62,12 @@ export function describePlaylist(playlist) {
   let height = 0;
   for (const line of all) {
     if (line.startsWith('#EXT-X-MEDIA:')) {
-      if (!line.includes('TYPE=AUDIO')) continue;
-      const attributes = parseAttributes(line);
-      if (attribute(attributes, 'TYPE') === 'AUDIO') {
-        const language = baseLanguage(attribute(attributes, 'LANGUAGE'));
-        if (language) audio.add(language);
-      }
+      if (readType(line) !== 'AUDIO') continue;
+      const language = baseLanguage(readLanguage(line));
+      if (language) audio.add(language);
     } else if (line.startsWith('#EXT-X-STREAM-INF:')) {
-      const attributes = parseAttributes(line);
-      if (!isSdrVariant(attributes)) continue;
-      const [width, rawHeight] = (attribute(attributes, 'RESOLUTION') ?? '').split('x');
+      if (!isSdr(readRange(line), readCodecs(line))) continue;
+      const [width, rawHeight] = (readResolution(line) ?? '').split('x');
       const value = nominalHeight(width, rawHeight) ?? 0;
       if (value > height) height = value;
     }
@@ -102,7 +110,7 @@ export function playlistForLanguage(playlist, baseUrl, language) {
     const group = attribute(attributes, 'AUDIO');
     const uri = absoluteUri(all[index + 1]?.trim(), baseUrl);
     if (!renditions.has(group) || !uri || !attributes.has('BANDWIDTH')) continue;
-    if (!isSdrVariant(attributes)) continue;
+    if (!isSdr(attribute(attributes, 'VIDEO-RANGE'), attribute(attributes, 'CODECS'))) continue;
     attributes.delete('SUBTITLES');
     attributes.delete('CLOSED-CAPTIONS');
     attributes.delete('PATHWAY-ID');

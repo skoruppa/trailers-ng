@@ -77,11 +77,11 @@ export async function fetchText(
   return null;
 }
 
-export async function fetchJson(fetcher, url, { headers, ...options } = {}) {
+export async function fetchJson(fetcher, url, { headers, parse = JSON.parse, ...options } = {}) {
   const text = await fetchText(fetcher, url, { ...options, headers: { Accept: 'application/json', ...headers } });
   if (text === null) return null;
   try {
-    return JSON.parse(text);
+    return parse(text);
   } catch {
     if (options.strict) throw new SourceUnavailableError(`${url}: invalid JSON`);
     return null;

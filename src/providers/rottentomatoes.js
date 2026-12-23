@@ -1,4 +1,4 @@
-import { BROWSER_USER_AGENT, fetchText, httpsUrl } from '../http.js';
+import { BROWSER_USER_AGENT, fetchText, httpsUrl, readPage, UNREAD } from '../http.js';
 import { nominalHeight } from '../hls.js';
 
 const KINDS = { TRAILER: 'trailer', TEASER: 'teaser' };
@@ -38,10 +38,7 @@ async function resolveFile(fetcher, file) {
   if (!url) return null;
   const host = new URL(url).hostname;
   if (host === 'link.theplatform.com') {
-    const smil = await fetchText(fetcher, `${url.split('?')[0]}?format=SMIL`, {
-      headers: { Accept: 'application/smil+xml' }
-    });
-    return bestSmilVideo(smil);
+    return readPage(fetcher, `${url.split('?')[0]}?format=SMIL`, { headers: { Accept: 'application/smil+xml' } }, bestSmilVideo);
   }
   if (host === 'video.fandango.com' && url.split('?')[0].endsWith('.mp4')) return { url, height: null };
   return null;
@@ -60,7 +57,7 @@ export async function rottenTomatoesTrailers(
   { rottenTomatoes },
   readFiles = files => rottenTomatoesFiles(fetcher, files)
 ) {
-  if (!rottenTomatoes) return [];
+  if (!rottenTomatoes) return { trailers: [], complete: true };
   const html = await fetchText(fetcher, `https://www.rottentomatoes.com/${rottenTomatoes}/videos`, {
     headers: { 'User-Agent': BROWSER_USER_AGENT },
     strict: true,
@@ -76,7 +73,7 @@ export async function rottenTomatoesTrailers(
   const files = await readFiles(videos.map(video => video.file));
   const trailers = videos.map((video, index) => {
     const file = files[index];
-    if (!file) return null;
+    if (!file?.url) return null;
     const duration = Number(video.durationInSeconds);
     const description = cleanTitle(video.description);
     return {
@@ -91,5 +88,5 @@ export async function rottenTomatoesTrailers(
       kind: KINDS[video.videoType]
     };
   });
-  return trailers.filter(Boolean);
+  return { trailers: trailers.filter(Boolean), complete: !files.includes(UNREAD) };
 }

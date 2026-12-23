@@ -1,5 +1,6 @@
 import { storefrontFor } from './config.js';
 import { baseLanguage } from './hls.js';
+import { SourceUnavailableError } from './http.js';
 import { WEBEDIA_SITES } from './providers/webedia.js';
 import { selectTrailers } from './select.js';
 
@@ -149,7 +150,7 @@ async function resolveWithin(deadline, record, { sources, ref, type, config, ori
   const tmdb = () => (tmdbRequest ??= sources.tmdb({ imdbId: ref.imdbId, tmdbId: ref.tmdbId, type }, languages));
 
   const release = hasTmdb
-    ? record.cached(releaseKey(type, ref), tmdbReleasePolicy, async () => (await tmdb())?.release ?? null).catch(() => null)
+    ? record.cached(releaseKey(type, ref), tmdbReleasePolicy, async () => (await tmdb())?.release ?? null).catch(soft(null))
     : Promise.resolve(null);
   const ids = await inTime(
     record
@@ -167,17 +168,26 @@ async function resolveWithin(deadline, record, { sources, ref, type, config, ori
   const policy = sourcePolicy(stage);
   const answer = trailers => ({ title, trailers, partial, stage, imdbId, tmdbId });
 
+  const fromPages = (name, load) =>
+    record
+      .cached(name, policy, async () => {
+        const { trailers, complete } = await load();
+        if (complete) return trailers;
+        throw Object.assign(new SourceUnavailableError(`${name}: some pages could not be read`), { trailers });
+      })
+      .catch(error => soft(error?.trailers ?? [])());
+
   const directTrailers = async language => {
     const tasks = [];
     if (language === 'en' && imdbId) {
       tasks.push(record.cached(`plex:v1:${type}:${imdbId}`, policy, () => sources.plex({ imdbId, type })));
       if (ids?.rottenTomatoes) {
-        tasks.push(record.cached(`rt:v1:${ids.rottenTomatoes}`, policy, () => sources.rottenTomatoes({ rottenTomatoes: ids.rottenTomatoes })));
+        tasks.push(fromPages(`rt:v1:${ids.rottenTomatoes}`, () => sources.rottenTomatoes({ rottenTomatoes: ids.rottenTomatoes })));
       }
     }
     if (language === 'pl' && ids) {
       const fromFilmweb = filmweb =>
-        record.cached(`filmweb:v4:${filmweb}`, policy, () => sources.filmweb({ filmweb, originalLanguage: ids.originalLanguage }));
+        fromPages(`filmweb:v4:${filmweb}`, () => sources.filmweb({ filmweb, originalLanguage: ids.originalLanguage }));
       tasks.push(
         ids.filmweb
           ? fromFilmweb(ids.filmweb)
@@ -185,7 +195,7 @@ async function resolveWithin(deadline, record, { sources, ref, type, config, ori
       );
     }
     if (WEBEDIA_SITES[language] && ids?.allocine) {
-      tasks.push(record.cached(`webedia:v1:${language}:${ids.allocine}`, policy, () => sources.webedia({ allocine: ids.allocine, originalLanguage: ids.originalLanguage }, language)));
+      tasks.push(fromPages(`webedia:v2:${language}:${ids.allocine}`, () => sources.webedia({ allocine: ids.allocine, originalLanguage: ids.originalLanguage }, language)));
     }
     if (ids?.mubi) {
       tasks.push(record.cached(`mubi:v1:${language}:${ids.mubi}`, policy, () => sources.mubi(ids.mubi, language)));

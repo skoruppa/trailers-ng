@@ -1,10 +1,11 @@
-import { BROWSER_USER_AGENT, decodeHtml, fetchText, httpsUrl } from '../http.js';
+import { BROWSER_USER_AGENT, decodeHtml, fetchText, httpsUrl, readPage, UNREAD } from '../http.js';
 import { createLimiter, limitFetcher } from '../limiter.js';
 
 const MAX_VIDEOS = 6;
 const HEADERS = { 'User-Agent': BROWSER_USER_AGENT };
 const TRAILER_NAME = /bande-annonce|teaser|trailer|tr[aá]i?l?er|fragman/i;
 const TEASER_NAME = /teaser/i;
+const LINK_TEXT = /[^<>]*>([^<]*)</y;
 
 export const WEBEDIA_SITES = {
   fr: {
@@ -54,7 +55,7 @@ export const WEBEDIA_SITES = {
   }
 };
 
-const schedule = createLimiter({ intervalMs: 200, maxWaitMs: 4000 });
+const schedule = createLimiter({ intervalMs: 200, maxWaitMs: 10000 });
 
 export function versionLanguage(site, name, language, originalLanguage) {
   if (site.local.test(name)) return language;
@@ -66,10 +67,12 @@ export function parseVideoLinks(html, site, id) {
   if (typeof html !== 'string') return [];
   const seen = new Set();
   const links = [];
-  for (const [, path, media] of html.matchAll(site.link(id))) {
+  for (const match of html.matchAll(site.link(id))) {
+    const [link, path, media] = match;
     if (seen.has(media)) continue;
     seen.add(media);
-    links.push(decodeHtml(path));
+    LINK_TEXT.lastIndex = match.index + link.length;
+    links.push({ path: decodeHtml(path), name: decodeHtml(LINK_TEXT.exec(html)?.[1] ?? '').trim() });
   }
   return links;
 }
@@ -90,7 +93,7 @@ export function parseVideoObject(html) {
     } catch {
       continue;
     }
-    for (const item of Array.isArray(data) ? data : [data]) {
+    for (const item of [data].flat().flatMap(node => node?.['@graph'] ?? node)) {
       if (item?.['@type'] !== 'VideoObject') continue;
       const url = httpsUrl(item.contentUrl);
       if (!url || !new URL(url).hostname.endsWith('.acsta.net') || !new URL(url).pathname.endsWith('.mp4')) return null;
@@ -108,7 +111,7 @@ export function parseVideoObject(html) {
 
 export function webediaVideos(fetcher, urls) {
   fetcher = limitFetcher(fetcher, schedule);
-  return Promise.all(urls.map(async url => parseVideoObject(await fetchText(fetcher, url, { headers: HEADERS }))));
+  return Promise.all(urls.map(url => readPage(fetcher, url, { headers: HEADERS }, parseVideoObject)));
 }
 
 export async function webediaTrailers(
@@ -118,20 +121,24 @@ export async function webediaTrailers(
   readVideos = urls => webediaVideos(fetcher, urls)
 ) {
   const site = WEBEDIA_SITES[language];
-  if (!site || !allocine) return [];
+  if (!site || !allocine) return { trailers: [], complete: true };
   const listing = await fetchText(limitFetcher(fetcher, schedule), `${site.origin}${site.list(allocine)}`, {
     headers: HEADERS,
     strict: true
   });
-  const links = parseVideoLinks(listing, site, allocine).slice(0, MAX_VIDEOS * 2);
+  const languageOf = name => versionLanguage(site, name, language, originalLanguage);
+  const preferredFirst = (a, b) => Number(languageOf(b.name) === language) - Number(languageOf(a.name) === language);
+  const links = parseVideoLinks(listing, site, allocine)
+    .filter(({ name }) => !name || (TRAILER_NAME.test(name) && languageOf(name)))
+    .sort(preferredFirst)
+    .slice(0, MAX_VIDEOS);
 
-  const videos = await readVideos(links.map(path => `${site.origin}${path}`));
-  return videos
-    .filter(video => video && TRAILER_NAME.test(video.name))
-    .map(video => ({ ...video, lang: versionLanguage(site, video.name, language, originalLanguage) }))
+  const videos = await readVideos(links.map(({ path }) => `${site.origin}${path}`));
+  const trailers = videos
+    .filter(video => video?.name && TRAILER_NAME.test(video.name))
+    .map(video => ({ ...video, lang: languageOf(video.name) }))
     .filter(video => video.lang)
-    .sort((a, b) => Number(b.lang === language) - Number(a.lang === language))
-    .slice(0, MAX_VIDEOS)
+    .sort(preferredFirst)
     .map(video => ({
       source: site.source,
       url: video.url,
@@ -142,4 +149,5 @@ export async function webediaTrailers(
       lang: video.lang,
       kind: TEASER_NAME.test(video.name) ? 'teaser' : 'trailer'
     }));
+  return { trailers, complete: !videos.includes(UNREAD) };
 }

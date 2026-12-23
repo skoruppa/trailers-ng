@@ -1,4 +1,4 @@
-import { BROWSER_USER_AGENT, decodeHtml, fetchJson, fetchText, httpsUrl } from '../http.js';
+import { BROWSER_USER_AGENT, decodeHtml, fetchJson, fetchText, httpsUrl, readPage, UNREAD } from '../http.js';
 import { createLimiter, limitFetcher } from '../limiter.js';
 
 const ORIGIN = 'https://www.filmweb.pl';
@@ -12,7 +12,7 @@ export function isPolishVersion(name) {
 }
 const FOREIGN_VERSION = /\b(francuski|niemiecki|angielski|hiszpa[nń]ski|w[lł]oski|japo[nń]ski|korea[nń]ski|rosyjski|chi[nń]ski|czeski|szwedzki|du[nń]ski|norweski|ukrai[nń]ski|portugalski|turecki|w[eę]gierski|holenderski|fi[nń]ski)\b/i;
 const MAX_SEARCH_CANDIDATES = 5;
-const schedule = createLimiter({ intervalMs: 200, maxWaitMs: 4000 });
+const schedule = createLimiter({ intervalMs: 200, maxWaitMs: 10000 });
 
 export function parseFilmwebVideoPage(html) {
   if (typeof html !== 'string') return null;
@@ -80,24 +80,24 @@ async function listVideos(fetcher, filmweb) {
 export function filmwebVideos(fetcher, ids) {
   fetcher = limitFetcher(fetcher, schedule);
   return Promise.all(
-    ids.map(async id =>
-      parseFilmwebVideoPage(
-        await fetchText(fetcher, `${ORIGIN}/video/trailer/x-${id}`, {
-          headers: HEADERS,
-          until: [['itemprop="contentUrl"', 'data-video-name=', '>']]
-        })
+    ids.map(id =>
+      readPage(
+        fetcher,
+        `${ORIGIN}/video/trailer/x-${id}`,
+        { headers: HEADERS, until: [['itemprop="contentUrl"', 'data-video-name=', '>']] },
+        parseFilmwebVideoPage
       )
     )
   );
 }
 
 export async function filmwebTrailers(fetcher, { filmweb, originalLanguage }, readVideos = ids => filmwebVideos(fetcher, ids)) {
-  if (!filmweb) return [];
+  if (!filmweb) return { trailers: [], complete: true };
   const videos = await listVideos(limitFetcher(fetcher, schedule), filmweb);
   const pages = await readVideos(videos.map(video => video.id));
   const trailers = videos.map((video, index) => {
     const page = pages[index];
-    if (!page) return null;
+    if (!page?.url) return null;
     const title = page.name || video.name || 'Zwiastun';
     const lang = isPolishVersion(title) || isPolishVersion(video.name) ? 'pl' : originalLanguage;
     if (!lang) return null;
@@ -112,7 +112,7 @@ export async function filmwebTrailers(fetcher, { filmweb, originalLanguage }, re
       kind: video.kind
     };
   });
-  return trailers.filter(Boolean);
+  return { trailers: trailers.filter(Boolean), complete: !pages.includes(UNREAD) };
 }
 
 export function normalizeTitle(value) {

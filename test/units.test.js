@@ -289,11 +289,11 @@ test('filmweb trailers are polish only when marked, otherwise in the original la
     ['https://www.filmweb.pl/video/trailer/x-11', page('Zwiastun nr 1')],
     ['https://www.filmweb.pl/video/trailer/x-12', page('Zwiastun nr 2 (polski)')]
   ];
-  const english = await filmwebTrailers(fakeFetcher(routes), { filmweb: '1', originalLanguage: 'en' });
+  const { trailers: english } = await filmwebTrailers(fakeFetcher(routes), { filmweb: '1', originalLanguage: 'en' });
   assert.deepEqual(english.map(t => [t.title, t.lang]), [['Zwiastun nr 2 (polski)', 'pl'], ['Zwiastun nr 1', 'en']]);
-  const polishFilm = await filmwebTrailers(fakeFetcher(routes), { filmweb: '1', originalLanguage: 'pl' });
+  const { trailers: polishFilm } = await filmwebTrailers(fakeFetcher(routes), { filmweb: '1', originalLanguage: 'pl' });
   assert.deepEqual(polishFilm.map(t => t.lang), ['pl', 'pl']);
-  const unknown = await filmwebTrailers(fakeFetcher(routes), { filmweb: '1', originalLanguage: null });
+  const { trailers: unknown } = await filmwebTrailers(fakeFetcher(routes), { filmweb: '1', originalLanguage: null });
   assert.deepEqual(unknown.map(t => t.lang), ['pl']);
 });
 
@@ -337,7 +337,7 @@ test('webedia has no site for portuguese from portugal', async () => {
   const { webediaTrailers } = await import('../src/providers/webedia.js');
   const { fakeFetcher } = await import('./helpers.js');
   const fetcher = fakeFetcher([]);
-  assert.deepEqual(await webediaTrailers(fetcher, { allocine: '296168', originalLanguage: 'en' }, 'pt'), []);
+  assert.deepEqual((await webediaTrailers(fetcher, { allocine: '296168', originalLanguage: 'en' }, 'pt')).trailers, []);
   assert.equal(fetcher.calls.length, 0);
 });
 
@@ -346,23 +346,33 @@ test('webedia trailers are read from the listing and video pages', async () => {
   const { fakeFetcher } = await import('./helpers.js');
   const page = (name, file, duration = 'PT00H02M03S') =>
     `<script type="application/ld+json">${JSON.stringify({
-      '@type': 'VideoObject',
-      name,
-      contentUrl: file ? `https://fr.vid.web.acsta.net/nmedia/${file}.mp4?source=www` : '',
-      thumbnailUrl: 'https://fr.web.img6.acsta.net/thumb.jpg',
-      duration
+      '@context': 'https://schema.org',
+      '@graph': [
+        { '@type': 'Movie', name: 'Oppenheimer' },
+        {
+          '@type': 'VideoObject',
+          name,
+          contentUrl: file ? `https://fr.vid.web.acsta.net/nmedia/${file}.mp4?source=www` : '',
+          thumbnailUrl: 'https://fr.web.img6.acsta.net/thumb.jpg',
+          duration
+        }
+      ]
     })}</script>`;
   const fetcher = fakeFetcher([
     [
       'https://www.allocine.fr/videos/fichefilm-296168/toutes/',
-      ['1', '2', '3', '4', '1'].map(id => `<a href="/video/player_gen_cmedia=${id}&amp;cfilm=296168.html">x</a>`).join('')
+      [['1', 'Bande-annonce VO'], ['2', 'Bande-annonce VF'], ['3', 'Teaser VF'], ['4', 'Interview'], ['1', 'Bande-annonce VO']]
+        .map(([id, name]) => `<a class="meta-title-link" href="/video/player_gen_cmedia=${id}&amp;cfilm=296168.html" >Oppenheimer ${name}</a>`)
+        .join('')
     ],
     ['https://www.allocine.fr/video/player_gen_cmedia=1&cfilm=296168.html', page('Oppenheimer Bande-annonce VO', 'a')],
     ['https://www.allocine.fr/video/player_gen_cmedia=2&cfilm=296168.html', page('Oppenheimer Bande-annonce VF', 'b')],
     ['https://www.allocine.fr/video/player_gen_cmedia=3&cfilm=296168.html', page('Oppenheimer Teaser VF', '')],
     ['https://www.allocine.fr/video/player_gen_cmedia=4&cfilm=296168.html', page('Oppenheimer Interview', 'd')]
   ]);
-  const trailers = await webediaTrailers(fetcher, { allocine: '296168', originalLanguage: 'en' }, 'fr');
+  const { trailers, complete } = await webediaTrailers(fetcher, { allocine: '296168', originalLanguage: 'en' }, 'fr');
+  assert.equal(complete, true);
+  assert.ok(!fetcher.calls.some(({ url }) => url.includes('cmedia=4')));
   assert.deepEqual(
     trailers.map(t => [t.source, t.title, t.lang, t.kind, t.durationSec]),
     [
@@ -371,7 +381,7 @@ test('webedia trailers are read from the listing and video pages', async () => {
     ]
   );
   assert.equal(trailers[0].thumbnail, 'https://fr.web.img6.acsta.net/thumb.jpg');
-  assert.deepEqual(await webediaTrailers(fetcher, { allocine: '296168', originalLanguage: 'en' }, 'pl'), []);
+  assert.deepEqual((await webediaTrailers(fetcher, { allocine: '296168', originalLanguage: 'en' }, 'pl')).trailers, []);
 });
 
 test('direct trailers always come before youtube ones in the same language', () => {
@@ -535,6 +545,45 @@ test('long lists of pages are read in parts of three in the original order', asy
   const film = { filmweb: '1', originalLanguage: 'en' };
   assert.deepEqual(await split.filmweb(film), await whole.filmweb(film));
   assert.deepEqual(parts.map(items => items.length), [3, 2]);
+
+  const broken = createSources({
+    fetcher,
+    runPart: async (name, items) => {
+      if (items.includes(1)) throw new Error('Worker exceeded CPU time limit.');
+      return whole[name](items);
+    }
+  });
+  const { trailers, complete } = await broken.filmweb(film);
+  assert.equal(trailers.length, 2);
+  assert.equal(complete, false);
+});
+
+test('pages that could not be read are told apart from pages without a trailer', async () => {
+  const { createSources } = await import('../src/sources.js');
+  const filmwebPage = '<i itemprop="contentUrl" content="https://fwcdn.pl/a.mp4"></i><i data-video-name="polski"></i>';
+  const webediaPage = `<script type="application/ld+json">${JSON.stringify({ '@type': 'VideoObject', name: 'Trailer VF', contentUrl: 'https://fr.vid.web.acsta.net/a.mp4' })}</script>`;
+  const smil = '<video src="https://video.fandango.com/a.mp4" width="1920" height="1080"/>';
+  const rtVideos = [1, 2].map(index => ({ videoType: 'TRAILER', title: `T${index}`, file: `https://link.theplatform.com/s/${index}` }));
+  const cases = [
+    ['filmweb', [{ filmweb: '1', originalLanguage: 'en' }], [1, 2].map(id => `<a href="/video/Zwiastun/nr+${id}+polski-${id}"></a>`).join(''), /trailer\/x-(\d)/, filmwebPage],
+    ['webedia', [{ allocine: '9', originalLanguage: 'en' }, 'fr'], [1, 2].map(id => `<a href="/video/player_gen_cmedia=${id}&amp;cfilm=9.html">Trailer VF</a>`).join(''), /cmedia=(\d)/, webediaPage],
+    ['rottenTomatoes', [{ rottenTomatoes: 'm/x' }], `<script id="videos" type="application/json">${JSON.stringify(rtVideos)}</script>`, /\/s\/(\d)/, smil]
+  ];
+  for (const [source, args, list, pageUrl, page] of cases) {
+    const read = second => {
+      const fetcher = async url => {
+        const id = pageUrl.exec(url)?.[1];
+        if (!id) return new Response(list);
+        return id === '1' ? new Response(page) : second();
+      };
+      return createSources({ fetcher })[source](...args);
+    };
+    const shape = ({ trailers, complete }) => [trailers.length, complete];
+    assert.deepEqual(shape(await read(() => new Response(page))), [2, true], source);
+    assert.deepEqual(shape(await read(() => new Response('', { status: 404 }))), [1, true], source);
+    assert.deepEqual(shape(await read(() => new Response('', { status: 503 }))), [1, false], source);
+    assert.deepEqual(shape(await read(() => Promise.reject(new Error('timed out')))), [1, false], source);
+  }
 });
 
 test('rotten tomatoes trailers are the same from a list that was not read to the end', async () => {
@@ -551,7 +600,7 @@ test('rotten tomatoes trailers are the same from a list that was not read to the
     { pull: stream => (chunks.length ? stream.enqueue(new TextEncoder().encode(chunks.shift())) : stream.close()) },
     { highWaterMark: 0 }
   );
-  const trailers = await rottenTomatoesTrailers(async () => new Response(body), { rottenTomatoes: 'tv/long' });
+  const { trailers } = await rottenTomatoesTrailers(async () => new Response(body), { rottenTomatoes: 'tv/long' });
   assert.deepEqual(trailers.map(trailer => trailer.title), [1, 2, 4, 5, 7, 8].map(index => `Video ${index}`));
   assert.ok(chunks.length > total / 3);
 });

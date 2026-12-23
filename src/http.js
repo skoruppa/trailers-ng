@@ -5,6 +5,8 @@ const DEFAULT_TIMEOUT_MS = 6000;
 
 export class SourceUnavailableError extends Error {}
 
+export const UNREAD = 'unread';
+
 const MAX_RETRY_WAIT_MS = 3000;
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -52,7 +54,12 @@ export async function fetchText(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let response;
     try {
-      response = await fetcher(url, { ...options, signal: AbortSignal.timeout(timeout) });
+      response = await fetcher(url, {
+        ...options,
+        get signal() {
+          return AbortSignal.timeout(timeout);
+        }
+      });
     } catch (error) {
       if (strict) throw new SourceUnavailableError(`${url}: ${error?.message ?? error}`);
       return null;
@@ -75,6 +82,15 @@ export async function fetchText(
   }
   if (strict) throw new SourceUnavailableError(`${url}: HTTP 429`);
   return null;
+}
+
+export async function readPage(fetcher, url, options, parse) {
+  try {
+    return parse(await fetchText(fetcher, url, { ...options, strict: true }));
+  } catch (error) {
+    if (error instanceof SourceUnavailableError) return UNREAD;
+    throw error;
+  }
 }
 
 export async function fetchJson(fetcher, url, { headers, parse = JSON.parse, ...options } = {}) {

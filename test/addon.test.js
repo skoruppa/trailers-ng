@@ -327,6 +327,27 @@ test('cache time follows the title age, results with a failed or slow source are
   assert.equal((await get(addon, '/health')).headers.get('Cache-Control'), 'no-store');
 });
 
+test('trailers from an incomplete source are shown but not stored, and the source is asked again', async () => {
+  const fast = fakeFetcher(routes());
+  let failing = true;
+  const fetcher = async (url, init) => {
+    if (failing && String(url).includes('theplatform')) return new Response('', { status: 503 });
+    return fast(url, init);
+  };
+  const store = createMemoryStore();
+  const stored = async () => Object.keys((await store.get('title:v1:movie:tt15398776')) ?? {}).some(name => name.startsWith('rt:'));
+  const addon = createAddon({ fetcher, store });
+  const during = await get(addon, '/en/meta/movie/tt15398776.json');
+  assert.equal(during.headers.get('Cache-Control'), 'public, max-age=300');
+  assert.ok((await during.json()).meta.trailerStreams.length > 0);
+  assert.equal(await stored(), false);
+
+  failing = false;
+  const after = await get(addon, '/en/meta/movie/tt15398776.json');
+  assert.equal(after.headers.get('Cache-Control'), 'public, max-age=1209600, stale-while-revalidate=2592000');
+  assert.equal(await stored(), true);
+});
+
 test('slow sources do not hold the response past the deadline and finish in the background', async () => {
   const fast = fakeFetcher(routes());
   let release;

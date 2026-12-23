@@ -9,7 +9,7 @@ import { applePreview } from '../src/providers/apple.js';
 import { filmwebTrailers } from '../src/providers/filmweb.js';
 import { plexTrailers } from '../src/providers/plex.js';
 import { rottenTomatoesTrailers } from '../src/providers/rottentomatoes.js';
-import { webediaTrailers } from '../src/providers/webedia.js';
+import { WEBEDIA_SITES, webediaTrailers } from '../src/providers/webedia.js';
 import { lookupIds } from '../src/providers/wikidata.js';
 import { resolveTrailers } from '../src/resolve.js';
 import { parseMediaId } from '../src/ids.js';
@@ -158,6 +158,7 @@ async function checkTitle([type, imdbId, name]) {
       dedupedAway: size(plex) + size(rt) + size(filmweb) + size(webedia) - trailers.filter(t => t.source !== 'apple').length
     },
     streams,
+    trailerSources: trailers.map(trailer => trailer.source),
     issues
   };
 }
@@ -200,9 +201,10 @@ const directPreferred = valid.filter(report => inPreferred(report).some(stream =
 const youtubeOnlyPreferred = valid.filter(report => inPreferred(report).length && inPreferred(report).every(stream => stream.ytId));
 const anything = valid.filter(report => report.streams.length);
 const bySource = {};
+const trailerSource = (report, stream) => report.trailerSources[report.streams.indexOf(stream)];
 for (const report of directPreferred) {
   for (const stream of inPreferred(report).filter(item => !item.ytId)) {
-    const source = stream.description.split('\n').find(line => /^(Apple|Filmweb|Plex|Rotten|YouTube)/.test(line))?.split(' ')[0] ?? '?';
+    const source = trailerSource(report, stream);
     bySource[source] = (bySource[source] ?? 0) + 1;
   }
 }
@@ -214,8 +216,13 @@ for (const report of reports) {
   for (const issue of report.issues ?? []) console.log(`${report.name}: ${issue}`);
 }
 
+const silent = ['plex', 'rottenTomatoes', 'filmweb', 'webedia', 'appleUs']
+  .filter(source => source !== 'webedia' || WEBEDIA_SITES[preferred])
+  .filter(source => !valid.some(report => (source === 'appleUs' ? report.sources.appleUs : report.sources[source] > 0)));
+if (silent.length) console.log(`Sources without a single trailer: ${silent.join(', ')}`);
+
 const reportPath = process.env.REPORT_PATH ?? 'data/live-check.json';
 await mkdir(dirname(reportPath), { recursive: true });
 await writeFile(reportPath, JSON.stringify({ config: CONFIG, reports }, null, 2));
 console.log(`Full report: ${reportPath}`);
-process.exitCode = reports.some(report => report.error || report.issues?.length) ? 1 : 0;
+process.exitCode = silent.length || reports.some(report => report.error || report.issues?.length) ? 1 : 0;

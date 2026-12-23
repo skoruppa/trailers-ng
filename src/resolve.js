@@ -1,6 +1,7 @@
 import { storefrontFor } from './config.js';
 import { baseLanguage } from './hls.js';
 import { SourceUnavailableError } from './http.js';
+import { mubiCountry } from './providers/mubi.js';
 import { WEBEDIA_SITES } from './providers/webedia.js';
 import { selectTrailers } from './select.js';
 
@@ -197,7 +198,7 @@ async function resolveWithin(deadline, record, { sources, ref, type, config, ori
     if (WEBEDIA_SITES[language] && ids?.allocine) {
       tasks.push(fromPages(`webedia:v2:${language}:${ids.allocine}`, () => sources.webedia({ allocine: ids.allocine, originalLanguage: ids.originalLanguage }, language)));
     }
-    if (ids?.mubi) {
+    if (ids?.mubi && mubiCountry(language)) {
       tasks.push(record.cached(`mubi:v1:${language}:${ids.mubi}`, policy, () => sources.mubi(ids.mubi, language)));
     }
     if (ids?.apple) {

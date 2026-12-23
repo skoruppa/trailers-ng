@@ -1,7 +1,7 @@
 import { BROWSER_USER_AGENT, fetchJson, httpsUrl } from '../http.js';
 
 const API = 'https://api.mubi.com/v3/films';
-const COUNTRIES = { en: 'US', pl: 'PL', fr: 'FR', de: 'DE', es: 'ES', it: 'IT', 'pt-br': 'BR', cs: 'CZ', hu: 'HU', tr: 'TR', ja: 'JP' };
+const COUNTRIES = { en: 'US', fr: 'FR', de: 'DE', es: 'ES', it: 'IT', 'pt-br': 'BR', tr: 'TR', ja: 'JP' };
 
 export function mubiCountry(language) {
   return COUNTRIES[language] ?? null;

@@ -89,12 +89,39 @@ function createDeadline(ms) {
 
 const idsKey = (type, ref) => `ids:v5:${type}:${ref.key}`;
 const releaseKey = (type, ref) => `tmdb-release:v1:${type}:${ref.key}`;
+const titleKey = (type, key) => `title:v1:${type}:${key}`;
+
+export async function clearTitle(store, id, types) {
+  const cleared = new Set([id]);
+  const clearType = async type => {
+    const read = async key => {
+      const [record, separateIds] = await Promise.all([store.get(titleKey(type, key)), store.get(idsKey(type, { key }))]);
+      return { key, record, ids: record?.[idsKey(type, { key })]?.v ?? separateIds?.v };
+    };
+    const asked = await read(id);
+    const linked = [asked.ids?.imdbId, asked.ids?.tmdbId && `tmdb:${asked.ids.tmdbId}`].filter(key => key && key !== id);
+    const titles = [asked, ...(await Promise.all(linked.map(read)))];
+    const writes = titles.flatMap(({ key, record, ids }) => {
+      cleared.add(key);
+      if (!record && !ids) return [];
+      const until = Date.now() + 365 * DAY * 1000;
+      const previews = Object.keys(record ?? {}).filter(name => name.startsWith('apple:'));
+      return [
+        store.set(titleKey(type, key), { cleared: { v: null, r: until, e: until } }, 365 * DAY),
+        ...previews.map(name => store.set(name, {}, 60))
+      ];
+    });
+    await Promise.all(writes);
+  };
+  await Promise.all(types.map(clearType));
+  return [...cleared];
+}
 
 export async function resolveTrailers({ openRecord, waitUntil, ref, type, deadlineMs, ...context }) {
   const deadline = createDeadline(deadlineMs ?? Infinity);
   try {
     const separateNames = [idsKey(type, ref), releaseKey(type, ref)];
-    const opened = openRecord(`title:v1:${type}:${ref.key}`, { waitUntil, separateNames });
+    const opened = openRecord(titleKey(type, ref.key), { waitUntil, separateNames });
     const record = await Promise.race([opened, deadline.reached.then(() => null)]);
     if (!record) return { title: null, trailers: [], partial: true, stage: 'new' };
     const result = await resolveWithin(deadline.reached, record, { ...context, ref, type });
@@ -138,6 +165,7 @@ async function resolveWithin(deadline, record, { sources, ref, type, config, ori
   const title = ids?.title ?? null;
   const stage = releaseStage({ type, released: ids?.released, tmdb: await inTime(release, null) });
   const policy = sourcePolicy(stage);
+  const answer = trailers => ({ title, trailers, partial, stage, imdbId, tmdbId });
 
   const directTrailers = async language => {
     const tasks = [];
@@ -197,12 +225,12 @@ async function resolveWithin(deadline, record, { sources, ref, type, config, ori
   const enoughDirect = selectTrailers(direct, [preferred]).length >= ENOUGH_DIRECT_TRAILERS;
   const preferredYoutube = enoughDirect ? [] : await youtubeTrailers(preferred, videos);
   const preferredList = selectTrailers([...direct, ...withOrder([preferredYoutube])], [preferred]);
-  if (preferredList.length || languages.length === 1) return { title, trailers: preferredList, partial, stage };
+  if (preferredList.length || languages.length === 1) return answer(preferredList);
 
   const englishDirect = selectTrailers([...direct, ...(await directTrailers('en'))], ['en']);
-  if (englishDirect.length) return { title, trailers: englishDirect, partial, stage };
+  if (englishDirect.length) return answer(englishDirect);
   const englishYoutube = await youtubeTrailers('en', videos);
-  return { title, trailers: selectTrailers(withOrder([englishYoutube]), ['en']), partial, stage };
+  return answer(selectTrailers(withOrder([englishYoutube]), ['en']));
 }
 
 const filmwebIdPolicy = id => (id ? { fresh: 365 * DAY, keep: 730 * DAY } : { fresh: 30 * DAY, keep: 30 * DAY });

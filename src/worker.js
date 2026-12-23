@@ -1,6 +1,8 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { createAddon } from './addon.js';
+import { createAddon, TYPES } from './addon.js';
 import { createCacheApiStore, createCachedLookup, createD1Store } from './cache.js';
+import { parseMediaId } from './ids.js';
+import { clearTitle } from './resolve.js';
 import { createSources } from './sources.js';
 
 let store;
@@ -37,11 +39,21 @@ function mayPurge(request, token) {
   return Boolean(token) && given.length === expected.length && crypto.subtle.timingSafeEqual(given, expected);
 }
 
+async function purge(url, env, ctx) {
+  const id = url.searchParams.get('id');
+  if (id === null) return Response.json(await ctx.cache.purge({ purgeEverything: true }));
+  const ref = parseMediaId(id);
+  if (!ref) return Response.json({ success: false, errors: [{ message: 'Invalid id' }] }, { status: 400 });
+  const cleared = await clearTitle(settings(env).store, ref.key, TYPES);
+  return Response.json({ ...(await ctx.cache.purge({ tags: cleared })), cleared });
+}
+
 export default {
   async fetch(request, env, ctx) {
-    if (request.method === 'POST' && new URL(request.url).pathname === '/purge') {
+    const url = new URL(request.url);
+    if (request.method === 'POST' && url.pathname === '/purge') {
       if (!mayPurge(request, env.PURGE_TOKEN)) return new Response('Forbidden', { status: 403 });
-      return Response.json(await ctx.cache.purge({ purgeEverything: true }));
+      return purge(url, env, ctx);
     }
     handle ??= createAddon(settings(env));
     return handle(request, { waitUntil: promise => ctx.waitUntil(promise), sources: separateSources(ctx.exports.Sources) });

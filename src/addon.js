@@ -10,7 +10,7 @@ import { createSources } from './sources.js';
 
 export const VERSION = '0.3.1';
 
-const TYPES = ['movie', 'series'];
+export const TYPES = ['movie', 'series'];
 const PARTIAL_CACHE_CONTROL = 'public, max-age=300';
 const STAGE_CACHE_CONTROL = {
   new: 'public, max-age=21600, stale-while-revalidate=86400',
@@ -63,12 +63,16 @@ export function createAddon({
     const ref = TYPES.includes(type) ? parseMediaId(rawId, type) : null;
     if (!ref) return json({ error: 'Not found' }, 404);
     const id = ref.key;
-    const { title, trailers, partial, stage } = await resolveTrailers({
+    const { title, trailers, partial, stage, imdbId, tmdbId } = await resolveTrailers({
       sources, openRecord, waitUntil, ref, type, config, origin, tmdb: Boolean(tmdbApiKey), deadlineMs
     });
     const meta = { id, type, name: title ?? id, trailerStreams: toTrailerStreams(trailers) };
     if (config.fusion) meta.links = toFusionLinks(trailers);
-    return json({ meta }, 200, { 'Cache-Control': partial ? PARTIAL_CACHE_CONTROL : STAGE_CACHE_CONTROL[stage] });
+    const tags = new Set([id, imdbId, tmdbId && `tmdb:${tmdbId}`].filter(Boolean));
+    return json({ meta }, 200, {
+      'Cache-Control': partial ? PARTIAL_CACHE_CONTROL : STAGE_CACHE_CONTROL[stage],
+      'Cache-Tag': [...tags].join(',')
+    });
   }
 
   async function serveHls([language, storefront, kind, file], waitUntil) {

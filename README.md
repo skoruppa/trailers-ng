@@ -28,7 +28,7 @@ It is meant to be used as a trailer source for a metadata addon such as AIOMetad
 
 There are two Portuguese languages: `pt` is Portuguese (Portugal) and `pt-br` is Portuguese (Brazil). `pt-br` gets the AdoroCinema trailers, the Brazilian MUBI trailers and the Brazilian Apple TV store, while `pt` gets the Portuguese Apple TV store and the Portuguese (pt-PT) YouTube trailers from TMDB.
 
-Titles are matched by IMDb id (`tt…`) or TMDB id (`tmdb:…`); TMDB ids are mapped through Wikidata. Note that AIOMetadata only asks trailer addons by IMDb id. YouTube trailers are added after the direct files, at most four per language. Plex is queried by IMDb id directly; the ids of the other services come from Wikidata (through the Wikidata API and `Special:EntityData`, with Wikidata Hub as a fallback). Wikidata requests go through a queue: at most 2 at a time and 4 per second, and a request that waits longer than 4 seconds is dropped for that lookup.
+Titles are matched by IMDb id (`tt…`) or TMDB id (`tmdb:…`); TMDB ids are mapped through Wikidata. Note that AIOMetadata only asks trailer addons by IMDb id. YouTube trailers are added after the direct files, at most four per language. Plex is queried by IMDb id directly; the ids of the other services come from Wikidata (through the Wikidata API and `Special:EntityData`, with Wikidata Hub as a fallback). Wikidata requests go through a queue: at most 4 per second, and a request that waits longer than 4 seconds is dropped for that lookup.
 
 Resolved ids are cached for a year when all of them were found. When some are missing they are refreshed monthly, since Wikidata entries can gain ids later.
 
@@ -118,13 +118,37 @@ To use your own domain, add it in the Cloudflare dashboard under Workers, traile
 
 Workers Cache is enabled in `wrangler.toml`, so Cloudflare answers repeated requests from its cache without running the Worker. How long a meta response stays fresh depends on the title: 6 hours for new titles, a week for released ones and two weeks for old movies and ended series, and it is served stale for a while longer (a day, two weeks and a month) while it refreshes. A response is ready within 5.5 seconds, below the 6 second timeout AIOMetadata uses for trailer addons; sources that take longer finish in the background and are stored for the next request, and such a response, or one that missed a source because of an error, is cached for 5 minutes only. AIOMetadata also caches trailer addon results for a day per title.
 
-The cache survives deployments, so an update does not start with an empty one. When an update changes the responses and should be visible at once, clear the cache after deploying. Set a random `PURGE_TOKEN` secret once (`npx wrangler secret put PURGE_TOKEN`) and then call:
-
-```bash
-curl -X POST -H "Authorization: Bearer $PURGE_TOKEN" https://trailers-ng.<your-subdomain>.workers.dev/purge
-```
-
 The Worker is built to fit the Workers Free plan, which allows 10 ms of CPU time per invocation and 100,000 D1 row writes per day. Every source runs in its own invocation of the Worker, sources that read many pages are split further, everything known about a title is kept in one D1 row, English sources are asked only when the preferred language has no trailer, and a request refreshes at most one outdated source in the background.
+
+### Clear the cache
+
+The Cloudflare cache is kept when you deploy, so after an update that changes the responses you may want to clear it. You can also clear a single title, for example when a new trailer came out or a wrong one is shown.
+
+1. Create a random token and store it as a secret. Keep a copy, because Cloudflare does not show secrets again:
+
+   ```sh
+   openssl rand -hex 32
+   npx wrangler secret put PURGE_TOKEN
+   ```
+
+2. Clear one title by its IMDb or TMDB id:
+
+   ```sh
+   curl -X POST -H "Authorization: Bearer <your token>" "https://<your address>/purge?id=tt0468569"
+   curl -X POST -H "Authorization: Bearer <your token>" "https://<your address>/purge?id=tmdb:155"
+   ```
+
+   This removes the responses for that title in every configuration, together with its stored source results, so the next request asks all sources again. The IMDb and TMDB ids of the same title are cleared together when both are known; `cleared` in the answer lists them.
+
+3. Or clear everything:
+
+   ```sh
+   curl -X POST -H "Authorization: Bearer <your token>" "https://<your address>/purge"
+   ```
+
+   This removes all responses from the Cloudflare cache. The stored source results stay in D1, so the responses are rebuilt quickly.
+
+Without the `PURGE_TOKEN` secret the address answers `403` to everyone. AIOMetadata keeps its own copy for a day, so a change can show up there later. Without D1, source results are stored per data center and clearing a title removes them only in the one that handles your request.
 
 ## Self-host
 

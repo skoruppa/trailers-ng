@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { createAddon } from '../src/addon.js';
 import { createMemoryStore } from '../src/cache.js';
 import { encodeConfig } from '../src/config.js';
+import { clearTitle } from '../src/resolve.js';
 import {
   APPLE_PAGE,
   APPLE_PLAYLIST,
@@ -348,4 +349,30 @@ test('slow sources do not hold the response past the deadline and finish in the 
   assert.ok((await response.json()).meta.trailerStreams.length > 0);
   release();
   await Promise.allSettled(background);
+});
+
+test('clearing a title makes every source load again, also for its other id and older separate entries', async () => {
+  const entity = wikidataEntity();
+  entity.entities.Q108839994.claims.P4947 = [{ rank: 'normal', mainsnak: { datavalue: { value: '872585' } } }];
+  const calls = [];
+  const inner = fakeFetcher([['https://www.wikidata.org/wiki/Special:EntityData/Q108839994.json', entity], ...routes()]);
+  const fetcher = (url, ...rest) => (calls.push(String(url)), inner(url, ...rest));
+  const store = createMemoryStore();
+  const addon = createAddon({ fetcher, store });
+  const paths = ['/en/meta/movie/tt15398776.json', '/en/meta/movie/tmdb:872585.json'];
+  const load = async path => {
+    calls.length = 0;
+    const response = await get(addon, path);
+    await response.arrayBuffer();
+    return [calls.filter(url => /rottentomatoes|tv\.apple/.test(url)).length, response.headers.get('Cache-Tag')];
+  };
+  for (const path of paths) assert.equal((await load(path))[0], 2);
+  for (const path of paths) assert.equal((await load(path))[0], 0);
+  assert.deepEqual((await load(paths[0]))[1].split(',').sort(), ['tmdb:872585', 'tt15398776']);
+
+  const old = await store.get('title:v1:movie:tt15398776');
+  await Promise.all(Object.entries(old).map(([name, { v, r }]) => store.set(name, { v, r }, 3600)));
+  assert.deepEqual((await clearTitle(store, 'tt15398776', ['movie', 'series'])).sort(), ['tmdb:872585', 'tt15398776']);
+  assert.equal(await store.get('title:v1:series:tt15398776'), undefined);
+  for (const path of paths) assert.equal((await load(path))[0], 2);
 });

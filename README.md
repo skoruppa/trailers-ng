@@ -114,15 +114,29 @@ The free Workers plan is enough. You need a Cloudflare account and Node.js 22.13
 
 6. Check it: `https://<your address>/health` should return `"status":"ok"`, and `https://<your address>/configure` builds the manifest URL to paste into AIOMetadata.
 
-To use your own domain, add it in the Cloudflare dashboard under Workers, trailers-ng, Settings, Domains and Routes. To update, pull the latest code and run `npx wrangler deploy` again; secrets and the D1 data are kept.
+To use your own domain, add it in the Cloudflare dashboard under Workers, trailers-ng, Settings, Domains and Routes.
 
 Workers Cache is enabled in `wrangler.toml`, so Cloudflare answers repeated requests from its cache without running the Worker. How long a meta response stays fresh depends on the title: 6 hours for new titles, a week for released ones and two weeks for old movies and ended series, and it is served stale for a while longer (a day, two weeks and a month) while it refreshes. A response is ready within 5.5 seconds, below the 6 second timeout AIOMetadata uses for trailer addons; sources that take longer finish in the background and are stored for the next request, and such a response, or one that missed a source because of an error, is cached for 5 minutes only. AIOMetadata also caches trailer addon results for a day per title.
 
 The Worker is built to fit the Workers Free plan, which allows 10 ms of CPU time per invocation and 100,000 D1 row writes per day. Every source runs in its own invocation of the Worker, sources that read many pages are split further, everything known about a title is kept in one D1 row, English sources are asked only when the preferred language has no trailer, and a request refreshes at most one outdated source in the background.
 
+### Update the Worker
+
+Run this in the `trailers-ng` folder:
+
+```sh
+git pull --autostash
+npm update
+npx wrangler deploy
+```
+
+`--autostash` keeps your own `database_id` in `wrangler.toml`, and `npm update` brings Wrangler up to date, since an old one may not know the settings used there. If git reports a conflict in `wrangler.toml`, keep your `database_id` and take the rest from the new version.
+
+Secrets, the D1 data and the manifest URL stay the same, so nothing has to be changed in AIOMetadata. `https://<your address>/health` shows the version that is running. The Cloudflare cache is kept too, so a change in the responses can take a while to show up everywhere; to see it at once, [clear the cache](#clear-the-cache).
+
 ### Clear the cache
 
-The Cloudflare cache is kept when you deploy, so after an update that changes the responses you may want to clear it. You can also clear a single title, for example when a new trailer came out or a wrong one is shown.
+You can clear a single title, for example when a new trailer came out or a wrong one is shown, or everything, for example after an update that changes the responses.
 
 1. Create a random token and store it as a secret. Keep a copy, because Cloudflare does not show secrets again:
 
@@ -209,7 +223,24 @@ trailers.example.com {
 }
 ```
 
-Then open `https://trailers.example.com/configure` to build the manifest URL. To update, pull the latest code and rebuild or restart; the cache file is kept.
+Then open `https://trailers.example.com/configure` to build the manifest URL.
+
+### Update a self-hosted instance
+
+Run `git pull` in the `trailers-ng` folder, then, depending on how you run it:
+
+- Node.js: restart the server.
+- Docker: rebuild the image and replace the container:
+
+  ```sh
+  docker build -t trailers-ng .
+  docker rm -f trailers-ng
+  ```
+
+  then start it with the same `docker run` command as before.
+- Docker Compose: `docker compose up -d --build`
+
+The cache file or volume and the manifest URL stay the same. `https://trailers.example.com/health` shows the version that is running.
 
 ### Environment variables
 

@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { createCachedLookup, createMemoryStore } from '../src/cache.js';
+import { createCachedLookup, createMemoryStore, createRecordCache } from '../src/cache.js';
 import { normalizeConfig } from '../src/config.js';
 import { toTrailerStreams } from '../src/format.js';
 import { fetchText } from '../src/http.js';
@@ -9,9 +9,11 @@ import { applePreview } from '../src/providers/apple.js';
 import { filmwebTrailers } from '../src/providers/filmweb.js';
 import { plexTrailers } from '../src/providers/plex.js';
 import { rottenTomatoesTrailers } from '../src/providers/rottentomatoes.js';
+import { webediaTrailers } from '../src/providers/webedia.js';
 import { lookupIds } from '../src/providers/wikidata.js';
 import { resolveTrailers } from '../src/resolve.js';
 import { parseMediaId } from '../src/ids.js';
+import { createSources } from '../src/sources.js';
 
 const TITLES = [
   ['movie', 'tt15398776', 'Oppenheimer'],
@@ -59,7 +61,12 @@ const TITLES = [
 const ORIGIN = 'https://trailers-ng.local';
 const CONFIG = normalizeConfig({ lang: process.argv[2] ?? 'pl', english: true });
 const fetcher = (...args) => fetch(...args);
-const cached = createCachedLookup(createMemoryStore());
+const store = createMemoryStore();
+const cached = createCachedLookup(store);
+const openRecord = createRecordCache(store);
+const tmdbApiKey = process.env.TMDB_API_KEY || undefined;
+const sources = createSources({ fetcher, cached, tmdbApiKey });
+const allPages = ({ trailers, complete }) => (complete ? trailers : { error: 'some pages could not be read' });
 
 async function reachable(url) {
   try {
@@ -103,16 +110,17 @@ async function checkTitle([type, imdbId, name]) {
     idsError = String(error);
     return null;
   });
-  const [plex, rt, filmweb, appleUs, applePl] = await Promise.all([
+  const [plex, rt, filmweb, webedia, appleUs, applePl] = await Promise.all([
     plexTrailers(fetcher, cached, { imdbId, type }).catch(error => ({ error: String(error) })),
-    rottenTomatoesTrailers(fetcher, ids ?? {}).catch(error => ({ error: String(error) })),
-    filmwebTrailers(fetcher, ids ?? {}).catch(error => ({ error: String(error) })),
+    rottenTomatoesTrailers(fetcher, ids ?? {}).then(allPages).catch(error => ({ error: String(error) })),
+    filmwebTrailers(fetcher, ids ?? {}).then(allPages).catch(error => ({ error: String(error) })),
+    webediaTrailers(fetcher, ids ?? {}, CONFIG.lang).then(allPages).catch(error => ({ error: String(error) })),
     ids?.apple ? applePreview(fetcher, ids.apple, 'us').catch(() => null) : null,
     ids?.apple ? applePreview(fetcher, ids.apple, 'pl').catch(() => null) : null
   ]);
   const count = list => (Array.isArray(list) ? list.length : 'ERR');
   const size = list => (Array.isArray(list) ? list.length : 0);
-  const { trailers } = await resolveTrailers({ fetcher, cached, ref, type, config: CONFIG, origin: ORIGIN, tmdbApiKey: process.env.TMDB_API_KEY || undefined });
+  const { trailers } = await resolveTrailers({ sources, openRecord, ref, type, config: CONFIG, origin: ORIGIN, tmdb: Boolean(tmdbApiKey) });
   const streams = toTrailerStreams(trailers);
   const reach = await Promise.all(
     streams.map(stream =>
@@ -131,11 +139,12 @@ async function checkTitle([type, imdbId, name]) {
     name,
     ids,
     idsError,
-    sourceErrors: [plex, rt, filmweb].filter(list => !Array.isArray(list)).map(list => list.error),
+    sourceErrors: [plex, rt, filmweb, webedia].filter(list => !Array.isArray(list)).map(list => list.error),
     sources: {
       plex: count(plex),
       rottenTomatoes: count(rt),
       filmweb: count(filmweb),
+      webedia: count(webedia),
       appleUs: appleUs ? appleUs.audio : null,
       applePl: applePl ? applePl.audio : null
     },
@@ -146,7 +155,7 @@ async function checkTitle([type, imdbId, name]) {
       ),
       withThumbnail: streams.filter(stream => stream.thumbnail).length,
       withDuration: trailers.filter(trailer => trailer.durationSec).length,
-      dedupedAway: size(plex) + size(rt) + size(filmweb) - trailers.filter(t => t.source !== 'apple').length
+      dedupedAway: size(plex) + size(rt) + size(filmweb) + size(webedia) - trailers.filter(t => t.source !== 'apple').length
     },
     streams,
     issues
@@ -172,6 +181,7 @@ const rows = reports.map(report =>
         plex: report.sources.plex,
         rt: report.sources.rottenTomatoes,
         filmweb: report.sources.filmweb,
+        webedia: report.sources.webedia,
         appleUs: report.sources.appleUs?.join(',') ?? '-',
         applePl: report.sources.applePl?.join(',') ?? '-',
         result: report.result.total,
